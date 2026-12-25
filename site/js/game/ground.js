@@ -1,0 +1,497 @@
+// A cricket match on screen: joins the rules, the athletes, the stadium, the sound and the words on top. The same shape as court.js.
+import { PerspectiveCamera, Vector3, Mesh, SphereGeometry, MeshBasicMaterial, BufferAttribute } from '../../lib/three/three.module.js';
+import { Stadium } from './stadium.js';
+import { Effects } from './effects.js';
+import { Athlete } from './athlete.js';
+import { Match, STUMPS, BALLS_EACH, WICKETS } from './cricket.js';
+import { Replay } from './replay.js';
+import { damp, smooth, blob, aim, lens } from './view.js';
+import './cricket-moves.js';
+
+const BLUE = '#2aa8ff', ORANGE = '#ff8a1f', HUE = [0x2aa8ff, 0xff8a1f];
+const TEAMS = { easy: 'PIXELS', medium: 'METEORS', pro: 'NIGHTHAWKS' };
+const STAND = 8.62;       // where a batter waits, metres from the middle
+const MARK = { pace: -27, spin: -17 };
+const POINT = new Vector3(), TIP = new Vector3();
+const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function leather() {
+  const g = new SphereGeometry(1, 14, 10), p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const seam = Math.abs(p.getX(i)) < 0.16, light = 0.86 + 0.14 * p.getY(i); c.set(seam ? [0.75, 0.2, 0.25] : [light, light, light * 0.97], i * 3); }
+  g.setAttribute('color', new BufferAttribute(c, 3));
+  return new Mesh(g, new MeshBasicMaterial({ vertexColors: true }));
+}
+
+export class Ground {
+  constructor({ stage, sound, hud }) {
+    Object.assign(this, { stage, sound, hud, onOver: null, onTurn: null, told: '', state: 'demo', paused: false, lost: 0, clock: 0, stateAt: 0, t: 0, heat: 0, match: null, men: null });
+    this.arena = new Stadium(stage);
+    this.effects = new Effects(stage, { ring: 0.68 });
+    this.near = new PerspectiveCamera(38, 16 / 9, 0.2, 190);
+    this.cameras = [this.near];
+    this.eye = { x: 0, y: 9, z: 30, lx: 0, ly: 1, lz: 0, fov: 40 };
+    this.leather = leather();
+    this.shade = blob(0.5, 0.55);
+    stage.scene.add(this.leather, this.shade);
+    this.spot = { x: 0, y: 1, z: -20, live: false }; // where the ball is drawn, also in the replay
+    this.muster();
+    this.demo();
+  }
+
+  // Everyone on the field, made once: a pair of batters in blue and one in orange, and the fielding side in violet
+  muster() {
+    const { scene } = this.stage, detail = this.stage.level === 'high' ? 2 : 1;
+    const man = (gear, kit, look, name, number, hand = 'right') => { const a = new Athlete({ detail, gear, kit, look, name, number, hand }); scene.add(a.root); return a; };
+    this.men = {
+      pairs: [null, null],
+      make: (i, hand) => {
+        const old = this.men.pairs[i];
+        if (old && old.hand === hand) return old;
+        if (old) for (const a of old.list) { scene.remove(a.root); a.dispose(); }
+        const kit = i ? 'orange' : 'blue', list = [man('bat', kit, i ? 3 : 0, `P${i + 1}`, i + 1, hand), man('bat', kit, i ? 6 : 5, 'ACE', 8 + i, 'right')];
+        return (this.men.pairs[i] = { hand, list });
+      },
+      bowler: man('none', 'violet', 4, 'BOLT', 10), keeper: man('none', 'keeper', 2, 'MITTS', 1), umpire: man('none', 'umpire', 5, '', 0),
+      field: [1, 6, 3, 7, 0, 4, 2].map((look, i) => man('none', 'violet', look, ['ZIG', 'DOT', 'RAY', 'MO', 'TIK', 'BO', 'JET'][i], [3, 5, 7, 11, 18, 23, 45][i])),
+    };
+    const { bowler, keeper, umpire, field } = this.men;
+    this.others = [bowler, keeper, umpire, ...field];
+  }
+
+  // The show behind the menus: a match that plays itself
+  demo() {
+    this.cast({ mode: 'demo', levels: ['easy', 'easy'], hands: ['right', 'right'] });
+    this.state = 'demo';
+    this.stateAt = this.clock;
+    this.arena.show('match');
+    this.hud.show(false);
+    this.match.start();
+  }
+
+  // options: { mode, levels, hands, lag }
+  play(options) {
+    const { mode, levels } = options;
+    this.options = options;
+    this.names = ['P1', mode === 'versus' ? 'P2' : TEAMS[levels[0]]];
+    this.cast(options);
+    this.hud.setup({ sport: 'cricket', split: false, names: this.names, colors: [BLUE, ORANGE], to: 0, workout: false });
+    this.note();
+    this.hud.show(false);
+    this.arena.show('intro');
+    this.sound.cheer(0.7);
+    this.go('intro');
+  }
+
+  cast(options) {
+    this.effects.confetti(false);
+    this.effects.target(null);
+    this.effects.bubble(null);
+    this.match = new Match(options);
+    this.t = this.match.now;
+    this.bot = options.mode === 'demo' || options.bot ? { at: null } : null; // bats by itself, for the menus and for tests
+    this.takeGuard();
+    this.replay = new Replay([...this.batters, ...this.others]);
+    this.listen();
+  }
+
+  // The right pair of batters for this innings
+  takeGuard() {
+    const { human } = this.match, hand = this.match.hands[human];
+    this.batters = this.men.make(human, hand).list;
+    this.men.pairs.forEach((p) => { if (p) for (const a of p.list) a.root.visible = p.list === this.batters; });
+    for (const a of this.batters) a.arms(null);
+  }
+
+  go(state) { this.state = state; this.stateAt = this.clock; }
+
+  // What the rules report
+
+  listen() {
+    const m = this.match, { sound, hud, arena, effects, men } = this, demo = m.mode === 'demo';
+    const call = (text, more) => { if (!demo) hud.call(text, { side: null, team: m.human, ...more }); };
+    const say = (text) => { if (!demo) sound.say(text); };
+    m.on('guard', ({ first }) => {
+      arena.reset();
+      arena.spot(null);
+      arena.board(null);
+      this.cut = true;                     // everyone is somewhere else now, so the picture cuts too
+      for (const a of this.batters) { a.stop(); a.mood('ready'); }
+      this.batters[1].mood('partner');
+      men.bowler.stop();
+      men.bowler.mood('bowler'); men.keeper.mood('keeper'); men.umpire.mood('umpire');
+      for (const a of men.field) a.mood('field');
+      this.replay.begin();
+      this.note();
+      if (demo) return;
+      if (m.left === 1) { call('LAST BALL', { kind: 'point', sub: this.need() }); arena.board('LAST BALL'); }
+      hud.prompt(first ? 'Pretend to hold a bat. Swing when the ring closes' : '');
+    });
+    m.on('runup', ({ ball, time }) => { this.runFrom = MARK[ball.kind] || MARK.pace; this.runTime = time; this.bowled = false; men.bowler.mood('run'); });
+    m.on('tell', (b) => {
+      arena.spot(b.pitchX, b.pitch, b.kind === 'spin' ? 0x62e6ff : b.kind === 'yorker' ? 0xff5a5a : 0xffe45c, 1);
+      if (m.level.tell > 0.5) call(b.name, { kind: 'info', sub: `${b.kmh} km/h` });
+    });
+    m.on('release', (b) => {
+      effects.trail(0).clear();
+      effects.trail(0).color(0xfff2c8);
+      sound.whoosh(b.kind === 'spin' ? 0.25 : 0.5, 0);
+      hud.prompt('');
+      if (this.bot) this.bot.at = m.meet.at + (Math.random() - 0.5) * 0.17;
+    });
+    m.on('bounce', ({ x, z }) => { effects.puff(x, z); if (!demo) sound.bounceBall(); });
+    m.on('stroke', (hit) => {
+      POINT.set(m.meet.x, m.meet.y, m.meet.z);
+      this.batters[0].swing(hit.miss ? 'batMiss' : this.stroke(hit), { at: hit.at, now: m.now, point: hit.miss ? null : POINT, power: hit.power });
+      if (!demo) sound.whoosh(0.8, 0);
+      if (hit.miss && hit.error) call(hit.error < 0 ? 'TOO EARLY' : 'TOO LATE', { kind: 'miss' });
+    });
+    m.on('contact', (hit) => {
+      const good = 1 - 0.75 * Math.abs(hit.error);
+      sound.bat(good, demo ? 0.3 : 0.4 + 0.6 * hit.power);
+      effects.spark(this.spot.x, this.spot.y, this.spot.z, HUE[m.human], 0.8 + 1.1 * good * hit.power);
+      arena.spot(null);
+      effects.bubble(null);
+      if (!demo) hud.timing(hit.error, hit.grade);
+    });
+    const launched = (hit) => {
+      const { play } = m;
+      this.big = play.end !== 'field' && hit.grade !== 'early' && hit.grade !== 'late';
+      effects.trail(0).color(hit.grade === 'perfect' ? 0xffd27a : 0xffffff);
+      if (this.big) this.stage.punch = 1;
+      call(hit.edge ? 'EDGE!' : hit.grade === 'perfect' ? 'PERFECT!' : { early: 'A BIT EARLY', late: 'A BIT LATE', good: 'GOOD SHOT' }[hit.grade], { kind: hit.grade === 'perfect' ? 'perfect' : 'info' });
+      if (hit.grade === 'perfect') { arena.cheer(0.4, m.human); if (!demo) sound.cheer(0.4); }
+      this.fielded = '';
+      this.turnTo = hit.angle;
+    };
+    m.on('launch', launched).on('bend', launched);
+    m.on('pick', () => { if (!demo && m.play.thrown === false && this.runs) sound.gasp(0.2); });
+    m.on('drop', () => { call('DROPPED!', { kind: 'point' }); sound.gasp(0.7); say('Dropped! Run!'); });
+    m.on('catch', () => { if (!demo) sound.catchBall(); });
+    m.on('off', () => { sound.ui('move'); });
+    m.on('stay', () => { call('NO! STAY', { kind: 'miss' }); });
+    m.on('run', ({ runs }) => { call(plural(runs, 'RUN'), { kind: 'point' }); arena.board(runs < 4 ? ['', '1 RUN', '2 RUNS', '3 RUNS'][runs] : 'RUN!'); arena.cheer(0.3, m.human); if (!demo) { sound.ui('point'); sound.clap(0.5); } });
+    m.on('rope', ({ six, x, z }) => {
+      const far = Math.round(m.carry());
+      call(six ? 'SIX!' : 'FOUR!', { kind: six ? 'smash' : 'point', sub: six ? `${far} metres` : '' });
+      arena.rope(Math.atan2(x, -z));
+      arena.board(six ? 'SIX!' : 'FOUR!');
+      arena.cheer(six ? 1 : 0.8, m.human);
+      if (!demo) sound.cheer(six ? 1 : 0.75);
+      say(six ? 'Six! What a hit!' : 'Four runs!');
+      men.umpire.mood(six ? 'signalSix' : 'signalFour');
+      this.batters[1].mood('cheer');
+    });
+    m.on('bowled', ({ x, y, v }) => { arena.stumps(0, x * 6, 1.2 + y, v * 0.35); if (!demo) sound.stumps(); effects.puff(x, STUMPS); });
+    m.on('runout', ({ end }) => { arena.stumps(end, 0.6, 1.4, end ? -5 : 5); if (!demo) sound.stumps(); });
+    m.on('keeper', () => { if (!demo) sound.catchBall(); });
+    m.on('dead', ({ kind, how, runs }) => {
+      this.replay.end({ six: 6, four: 4, out: how === 'caught' || how === 'bowled' ? 2 : 1, runs: runs * 0.8, dot: 0 }[kind]);
+      this.note();
+      hud.prompt('');
+      if (kind !== 'out') { if (kind === 'dot' && !demo) sound.clap(0.2); return; }
+      const word = { bowled: 'BOWLED!', caught: 'CAUGHT!', 'run out': 'RUN OUT!' }[how];
+      const why = { bowled: 'It hit the stumps', caught: 'Caught before it bounced', 'run out': 'The ball got back first' }[how], lives = WICKETS - m.side.wickets;
+      call(word, { kind: 'smash', team: 1 - m.human, sub: lives < 1 ? `${why}. That was the last one` : m.left ? `${why}. ${plural(lives, 'out')} left` : why });
+      arena.board(word);
+      arena.cheer(0.6, 1 - m.human);
+      if (!demo) sound.gasp(1);
+      say({ bowled: 'Bowled!', caught: 'Caught!', 'run out': 'Run out!' }[how]);
+      this.batters[0].mood('sad');
+      men.umpire.mood('signalOut');
+      men.bowler.mood('cheerRun'); men.keeper.mood('appeal');
+      men.field.forEach((a, i) => a.mood(i % 2 ? 'appeal' : 'cheerRun'));
+    });
+    m.on('over', () => { call('OVER', { kind: 'info', sub: this.need() || `${m.side.runs} for ${m.side.wickets}` }); arena.board('OVER'); });
+    m.on('change', (s) => {
+      call('INNINGS OVER', { kind: 'point', sub: `Player 2 needs ${s.runs + 1}` });
+      say(`${s.runs} runs. Player 2 needs ${s.runs + 1} to win.`);
+      sound.cheer(0.6);
+      this.go('change');
+    });
+    m.on('end', ({ won, tie }) => {
+      if (demo) { this.demo(); return; }
+      const two = m.mode === 'versus', mine = two || won, words = tie ? 'IT\'S A TIE!' : two ? `P${won ? 2 : 1} WINS!` : won ? 'YOU WIN!' : m.need <= 4 ? 'SO CLOSE!' : 'GOOD TRY!';
+      this.winner = tie ? -1 : won ? m.human : 1 - m.human;
+      this.tie = tie;
+      call(words, { kind: 'point', team: Math.max(0, this.winner), sub: won && m.left ? `${plural(m.left, 'ball')} left` : '' });
+      arena.board(mine && !tie ? 'YOU WIN!' : 'WELL PLAYED');
+      if (mine) arena.show('win');
+      arena.cheer(1, this.winner);
+      sound.ui(mine ? 'win' : 'lose');
+      sound.cheer(1);
+      say(tie ? 'It\'s a tie!' : two ? `Player ${won ? 2 : 1} wins!` : won ? 'You win!' : m.need <= 4 ? 'So close! Try again.' : 'Good try! Play again?');
+      if (won) for (const a of this.batters) { a.stop(); a.mood('cheer'); }
+      this.go('won');
+    });
+  }
+
+  // Which stroke looks right. The swing's own direction may not be known yet; then the ball decides
+  stroke(hit) {
+    const m = this.match, side = m.meet.x * m.off, dir = hit.known ? hit.dir * m.off : side > 0.35 ? 0.4 : side < -0.2 ? -0.5 : 0;
+    if (hit.known && hit.power < 0.3) return 'batBlock';
+    if (hit.known && hit.lift > 0.6 && hit.power > 0.6) return 'batLoft';
+    if (dir > 0.45) return 'batCut';
+    if (dir < -0.45) return m.meet.y > 0.55 ? 'batPull' : m.meet.y < 0.35 ? 'batSweep' : 'batFlick';
+    return 'batDrive';
+  }
+
+  need() { const m = this.match; return m.target === null ? '' : `${m.need} needed, ${plural(m.left, 'ball')} left`; }
+  note() {
+    const m = this.match, s = m.side, over = Math.floor((s.balls - (this.state === 'play' && m.phase === 'rest' ? 1 : 0)) / 6);
+    this.arena.score({ name: this.state === 'demo' || !this.names ? 'AIR SPORTS' : this.names[m.human], runs: s.runs, wickets: s.wickets, over: m.over, target: m.target });
+    if (m.mode === 'demo') return;
+    this.hud.cricket({ name: m.mode === 'versus' ? this.names[m.human] : `P1 v ${this.names[1]}`, runs: s.runs, wickets: s.wickets, over: m.over, balls: s.log.slice(Math.max(0, over) * 6), need: this.need() || `${plural(m.left, 'ball')} left`, target: m.target });
+  }
+
+  // What the players do. at is in this page's milliseconds. They take turns in front of the camera, so whoever moves is batting.
+
+  swing({ at }) { if (this.playing) this.match.swing(this.match.human, at / 1000 - this.lost); }
+  shot({ power, dir, lift = 0.3 }) {
+    if (!this.playing) return;
+    const m = this.match, hit = m.pending;
+    m.shot(m.human, power, dir, lift);
+    if (hit && !hit.met && hit.at - m.now > 0.06) { POINT.set(m.meet.x, m.meet.y, m.meet.z); this.batters[0].swing(this.stroke(hit), { at: hit.at, now: m.now, point: POINT, power }); }
+  }
+  moved() {}
+  get playing() { return !this.paused && this.state === 'play'; }
+  get busy() { return this.state === 'play' && !['guard', 'rest'].includes(this.match.phase); }
+  get standing() {
+    const m = this.match, [p, q] = m.innings;
+    if (this.state === 'demo') return null;
+    return { a: `${p.runs}/${p.wickets}`, b: q ? `${q.runs}/${q.wickets}` : m.target === null ? '–' : m.target - 1, names: this.names, colors: [BLUE, ORANGE] };
+  }
+
+  pause(on, now) {
+    if (on === this.paused) return;
+    this.paused = on;
+    if (on) this.pausedAt = now; else this.lost += (now - this.pausedAt) / 1000;
+  }
+
+  // The second player stands ready
+  second() {
+    this.hud.setup({ sport: 'cricket', names: this.names, colors: [ORANGE, BLUE], to: 0 }); // the plate with the name in their colour
+    this.match.second();
+    this.takeGuard();
+    for (const a of this.batters) { a.stop(); a.mood('ready'); } // the rules said 'guard' while the first pair was still in
+    this.batters[1].mood('partner');
+    this.replay.athletes.splice(0, 2, ...this.batters);
+    this.go('play');
+    this.hud.show(true);
+    this.note();
+  }
+
+  // Every frame. now in ms, dt in seconds, puppets: the real players' bodies
+  update(now, dt, puppets) {
+    const m = this.match, { arena, effects } = this;
+    this.clock += this.paused ? 0 : dt;
+    const since = this.clock - this.stateAt;
+    if (!this.paused) {
+      if (this.state === 'intro' && since > 4.2) { this.go('play'); this.hud.show(true); arena.show('match'); m.start(); }
+      if (this.state === 'replay') this.rerun(since, dt);
+      else {
+        this.legs(puppets);
+        if (this.big && m.phase === 'field') m.slow = m.now - m.hitAt < 0.3 ? 0.4 : 1;
+        m.update(now / 1000 - this.lost);
+        this.move(now, puppets);
+      }
+      if (this.state === 'change' && since > 3.4 && !this.asked) { this.asked = true; this.hud.show(false); this.onTurn(m.target); }
+      if (this.state !== 'change') this.asked = false;
+      if (this.state === 'won' && since > 0.5 && since - dt <= 0.5 && this.winner >= 0 && (m.mode === 'versus' || this.winner === 0)) effects.confetti(true);
+      if (this.state === 'won' && since > 4.4) { if (this.replay.seconds > 1.5) { this.go('replay'); this.hud.replay(true); this.men.pairs.forEach((p) => { if (p) for (const a of p.list) a.root.visible = this.replay.best.who.includes(a); }); effects.confetti(false); effects.trail(0).clear(); arena.board('REPLAY'); arena.show('match'); arena.reset(); this.cut = true; } else this.finish(); }
+    }
+    this.heat = damp(this.heat, this.state === 'demo' ? 0.2 : this.state === 'won' ? 0.9 : m.phase === 'field' ? 0.75 : 0.3 + (m.left < 4 ? 0.2 : 0) + (m.phase === 'runup' || m.phase === 'flight' ? 0.15 : 0), 1.8, dt);
+    this.drawBall();
+    this.film(since, dt);
+    arena.update(dt, now / 1000, this.heat);
+    effects.update(dt, now / 1000);
+    this.sound.crowd(this.state === 'demo' ? 0.12 : this.paused ? 0.15 : this.heat);
+  }
+
+  // Running on the spot, or the bot's own legs, and what to tell the player about it
+  legs(puppets) {
+    const m = this.match, { bot, hud } = this, open = m.phase === 'field' && m.play.end === 'field' && !m.play.catch;
+    if (bot) {
+      if (bot.at !== null && m.phase === 'flight' && m.now >= bot.at) { bot.at = null; m.swing(m.human, performance.now() / 1000 - this.lost); m.shot(m.human, 0.45 + Math.random() * 0.55, (Math.random() - 0.5) * 1.6, Math.random() * 1.3 - 0.3); }
+      m.body(m.human, open && (m.runner.on || (m.now - m.hitAt > 0.5 && m.margin() > 0.35)) ? 0.8 : 0);
+    } else m.body(m.human, puppets[0].run);
+    if (this.state !== 'play' || m.mode === 'demo') return;
+    let word = '';
+    if (open && m.now - m.hitAt > 0.25) word = m.safe ? 'RUN! On the spot' : 'STAY';
+    if (word !== this.told) { this.told = word; hud.prompt(word); }
+  }
+
+  // Athletes follow the rules' positions
+  move(now, puppets) {
+    const m = this.match, { men, batters, arena, spot } = this, step = Math.max(0, m.now - this.t), { runner, off, phase } = m, t = m.now - m.since;
+    this.t = m.now;
+    if (m.ball.live) Object.assign(spot, m.ball);
+    spot.live = m.ball.live;
+
+    // The two batters. They pass each other in the middle
+    const s = smooth(runner.s) * 0.35 + runner.s * 0.65, along = runner.way ? s * 2 - 1 : 1 - s * 2, wide = Math.min(1, runner.on ? 1 : runner.way ? 0.8 : 0);
+    this.lane = this.cut ? wide : damp(this.lane ?? 0, wide, 6, step);
+    batters.forEach((a, i) => {
+      const z = STAND * along * (i ? -1 : 1), x = i ? off * (-1.9 + 0.5 * this.lane) : -off * (0.62 - 1.7 * this.lane), dir = (runner.way ? 1 : -1) * (i ? -1 : 1);
+      const face = runner.on ? yawTo(0, dir) : i || runner.way ? yawTo(-x, i === (runner.way ? 1 : 0) ? -1 : 1) : 0;
+      a.place(x, 0, z, face);
+      if (runner.on && !this.away) a.stop(); // off they go: the end of the stroke would hold them back
+      if (runner.on) a.mood('batRun'); else if (phase === 'field') a.mood(i ? 'partner' : 'ready');
+      a.arms(!i && !this.bot && ['guard', 'runup', 'flight'].includes(phase) && this.state === 'play' ? puppets[0].arms(now) : null);
+      a.look(spot);
+    });
+    this.away = runner.on;
+    if (runner.on && runner.s > 0.82 && this.slid !== m.runs) { this.slid = m.runs; for (const a of batters) a.swing('batSlide', { at: m.now + 0.12, now: m.now }); }
+    if (!runner.on) this.slid = -1;
+
+    // The bowler: walks back, runs in, bowls, follows through
+    const b = m.next, { bowler, keeper, umpire } = men, side = b.from + 0.55;
+    if (phase === 'guard' || phase === 'wait') bowler.place(side + 0.5, 0, (MARK[b.kind] || MARK.pace) + 0.6 - t * 0.5, t > 0.9 ? Math.PI : 0.3);
+    else if (phase === 'runup') {
+      const f = Math.min(1, t / this.runTime);
+      bowler.place(side + 0.5 * (1 - f), 0, this.runFrom + (-9 - this.runFrom) * f ** 1.18, Math.PI);
+      const left = this.runTime - t;
+      if (!this.bowled && left < 0.9) { this.bowled = true; m.fly(b, 0, POINT); bowler.swing(b.kind === 'spin' ? 'bowlSpin' : 'bowlPace', { at: m.now + left, now: m.now, point: POINT, power: 0.9 }); }
+    } else { const f = 1 - Math.exp(-1.6 * (m.now - (this.releasedAt ?? m.now))); bowler.place(side + 1.1 * f, 0, -9 + 3.6 * f, Math.PI); }
+    if (phase === 'runup' || phase === 'guard') this.releasedAt = undefined; else this.releasedAt ??= m.now;
+    bowler.look(spot);
+
+    // The keeper goes to where the ball will pass
+    const back = b.keeperZ + 0.5, take = phase === 'flight' && !m.pending ? 1 : 0;
+    this.kx = damp(this.kx ?? 0.8, take ? b.hitX * 0.8 : off * 0.9, 5, step);
+    keeper.place(this.kx, 0, back + 0.6, 0);
+    if (phase === 'flight' && !b.taken && t > b.keeperAt - 0.35 && !b.bowls && !m.pending) { b.taken = true; m.fly(b, b.keeperAt, POINT); keeper.swing('keeperTake', { at: m.since + b.keeperAt, now: m.now, point: POINT }); }
+    keeper.look(spot);
+    umpire.place(b.from > 0 ? -1 : 1, 0, -12.9, yawTo(b.from > 0 ? 1 : -1, 20));
+    umpire.look(spot);
+
+    // The fielders
+    const { play } = m;
+    men.field.forEach((a, i) => {
+      const f = m.fielders[i], fast = Math.hypot(f.vx, f.vz) > 2.2;
+      a.place(f.x, 0, f.z, fast ? yawTo(f.vx, f.vz) : yawTo(spot.x - f.x, spot.z - f.z));
+      a.look(spot);
+      if (phase === 'field') a.mood(fast ? 'run' : 'stand');
+    });
+    if (phase === 'field' && play.end === 'field' && play.by >= 0) {
+      const a = men.field[play.by], into = m.now - m.hitAt;
+      if (this.fielded === '' && into > play.at - 0.45) { this.fielded = 'take'; POINT.set(play.x, play.y, play.z); a.swing(play.y > 1.1 && (play.catch || play.dropped) ? 'catchHigh' : play.catch || play.dropped ? 'catchLow' : 'pickUp', { at: m.hitAt + play.at, now: m.now, point: POINT }); }
+      if (this.fielded === 'take' && !play.catch && into > play.at + 0.12 && into > play.throwAt - 0.42) { this.fielded = 'throw'; a.swing('throwIn', { at: m.hitAt + play.throwAt, now: m.now }); }
+    }
+    for (const a of batters) a.update(step, m.now);
+    for (const a of this.others) a.update(step, m.now);
+    if (this.state === 'play') this.replay.record(m.now, spot);
+
+    // The ring that closes round the ball when it can be hit
+    const ring = phase === 'flight' && !m.swung;
+    if (ring) this.effects.bubble(m.meet.x, m.meet.y, m.meet.z, HUE[m.human], Math.min(1, t / b.time)); else this.effects.bubble(null);
+    arena.focus(phase === 'field' ? spot.x * 0.8 : 0, phase === 'field' ? spot.z * 0.8 : 6);
+  }
+
+  drawBall() {
+    const { spot, leather: ball, shade, match: m, effects, state } = this;
+    const hand = state !== 'replay' && (m.phase === 'runup' || m.phase === 'guard');
+    ball.visible = shade.visible = (spot.live || hand) && state !== 'won' && state !== 'done' && state !== 'change';
+    if (!ball.visible) return;
+    if (hand) { const a = this.men.bowler; a.tip(TIP); ball.position.copy(TIP); } else ball.position.set(spot.x, spot.y, spot.z);
+    const far = ball.position.distanceTo(this.near.position);
+    ball.scale.setScalar(hand ? 0.05 : Math.max(0.062, Math.min(0.34, far * 0.0042))); // never too small to follow from the sofa
+    ball.rotation.x = -this.t * 14;
+    shade.position.set(ball.position.x, 0.03, ball.position.z);
+    shade.scale.setScalar(Math.max(0.5, far * 0.03));
+    if (spot.live && !hand) effects.trail(0).add(spot.x, spot.y, spot.z);
+  }
+
+  rerun(since, dt) {
+    const { seconds } = this.replay, before = this.shown || 0, from = Math.max(0, seconds - 7);
+    this.shown = since < dt * 1.5 ? from : before + dt * (before > from + 1.6 && before < from + 2.6 ? 0.45 : 1);
+    if (this.shown >= seconds) { this.shown = 0; this.hud.replay(false); this.finish(); return; }
+    this.replay.show(this.shown, this.spot);
+  }
+
+  finish() {
+    this.go('done');
+    this.takeGuard(); // the replay may have shown the other pair
+    this.effects.confetti(false);
+    this.effects.trail(0).clear();
+    this.hud.show(false);
+    this.arena.board(null);
+    this.arena.show('match');
+    this.onOver(this.result());
+  }
+
+  // The end screen. key and score: what is kept as a personal best
+  result() {
+    const m = this.match, [p, q] = m.innings, two = m.mode === 'versus', won = this.winner === 0, both = (f) => (q ? `${f(p)}, ${f(q)}` : String(f(p))), who = q ? ' P1, P2' : '';
+    const hits = p.hits + (q ? q.hits : 0), swings = p.swings + (q ? q.swings : 0), far = Math.max(p.longest, q ? q.longest : 0);
+    const short = m.need;
+    return {
+      title: this.tie ? 'It\'s a tie!' : two ? `Player ${this.winner + 1} wins!` : won ? 'You win!' : short <= 4 ? 'So close!' : 'Good try!',
+      text: two ? '' : this.tie ? `Level with the ${this.names[1]}` : won ? `Beat the ${this.names[1]} with ${plural(m.left, 'ball')} left` : `${plural(short, 'run')} short of the ${this.names[1]}`,
+      score: { ...this.standing, won: this.winner },
+      stats: [
+        { label: `Runs${who}`, value: both((s) => s.runs), key: two ? null : 'runs', score: p.runs },
+        { label: `Fours and sixes${who}`, value: both((s) => s.fours + s.sixes), key: two ? null : 'boundaries', score: p.fours + p.sixes },
+        { label: 'Longest six', value: far ? `${far} m` : '–', key: 'six', score: far },
+        { label: 'Swings that hit', value: swings ? `${Math.round((100 * hits) / swings)}%` : '–' },
+      ],
+    };
+  }
+
+  // The camera
+
+  film(since, dt) {
+    const m = this.match, e = this.eye, { spot, state, near } = this, { off, phase } = m, cut = this.cut ? 1000 : 0, t = m.now - m.since;
+    this.cut = false;
+    let fov = 38;
+    if (state === 'demo') { // a slow flight round the ground
+      const a = this.clock * 0.05 + 0.6, r = 25 + 9 * Math.sin(a * 1.3);
+      aim(e, Math.sin(a) * r, 8 + 5 * Math.sin(a * 0.9), Math.cos(a) * r, 0, 2.5, 0, since < dt * 2 ? 1000 : 1.5, dt);
+      fov = 46;
+    } else if (state === 'intro') { // down from the roof to behind the batter
+      const f = smooth((since - 0.3) / 3.7), a = (1 - f) * 1.9, r = 15.6 + (1 - f) * 30;
+      aim(e, Math.sin(a) * r + 0.5 * off * f, 2.5 + (1 - f) * 15, Math.cos(a) * r, 0, 1 + (1 - f) * 4, -8 * f, 60, dt);
+      fov = 38 + (1 - f) * 14;
+    } else if (state === 'replay') { // low, beside the pitch
+      aim(e, off * 5.2, 1.4, 12.5, spot.x * 0.5, 1 + spot.y * 0.5, Math.min(4, spot.z * 0.6), since < dt * 2 ? 1000 : 4, dt);
+      fov = 46;
+    } else if (state === 'won' || state === 'done') {
+      const p = this.winner === 0 || m.mode === 'versus' || state === 'done' ? this.batters[0] : this.men.bowler, a = -0.5 + since * 0.12;
+      aim(e, p.x + Math.sin(a) * 4, 1.5, p.z - Math.cos(a) * 4.2 * (p === this.men.bowler ? -1 : 1), p.x, 1.3, p.z, since < dt * 2 && state === 'won' ? 1000 : 4, dt);
+      fov = 42;
+    } else if (phase === 'field' || (phase === 'rest' && m.play)) {
+      const into = m.now - m.hitAt, out = phase === 'rest' && m.result.kind === 'out', far = Math.hypot(spot.x, spot.z);
+      if (into > 0 && phase === 'field') { // turns round the pitch until the ball flies away from the camera, and rises
+        const want = m.now - m.hitAt < 0.12 ? 0 : (this.turnTo * Math.PI) / 180, now = this.angle ?? 0;
+        let gap = want - now;
+        gap = Math.atan2(Math.sin(gap), Math.cos(gap));
+        this.angle = now + gap * (1 - Math.exp(-2.4 * dt));
+      }
+      const a = this.angle ?? 0, up = smooth(into / 1.6), r = 15.6 + 6.4 * up, high = 2.5 + 6.3 * up, near2 = Math.min(1, far / 14);
+      if (out && t > 0.9 && m.result.how === 'caught') { const p = m.play.by >= 0 ? this.men.field[m.play.by] : this.men.keeper; aim(e, p.x * 0.88, 1.6, p.z * 0.88 + 2.5, p.x, 1.9, p.z, this.closed ? 3 : 1000, dt); this.closed = true; fov = 40; } else {
+        aim(e, -Math.sin(a) * r + 0.5 * off * (1 - near2), high, Math.cos(a) * r, spot.x * 0.5 * near2, 0.9 + Math.min(18, spot.y) * 0.5, -8 * (1 - near2) + spot.z * 0.5 * near2, into < 0.1 ? 8 : 5.5, dt);
+        fov = 38 + 4 * up - Math.min(8, Math.max(0, far - 25) * 0.24);
+        this.closed = false;
+      }
+    } else if (phase === 'rest' && m.result.how === 'bowled') { // bowled: a close look at the stumps
+      aim(e, -off * 1.9, 0.85, 6.6, 0, 0.55, STUMPS, t < dt * 2 ? 1000 : 1, dt);
+      fov = 40;
+    } else {
+      this.angle = 0;
+      const lean = phase === 'flight' ? 1 : 0;
+      aim(e, 0.5 * off, 2.5, 15.6 - lean * 0.35, m.meet.x * 0.3 * lean, 1, -8, cut || 5, dt);
+      fov = 38 - lean * 1.5;
+    }
+    e.fov = cut || since < dt * 2 ? fov : damp(e.fov, fov, 4, dt);
+    lens(near, e, Math.round(e.fov * 20) / 20);
+  }
+
+  dispose() {
+    const { scene } = this.stage;
+    for (const a of [...this.others, ...this.men.pairs.flatMap((p) => (p ? p.list : []))]) { scene.remove(a.root); a.dispose(); }
+    scene.remove(this.leather, this.shade);
+    for (const m of [this.leather, this.shade]) { m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); }
+    this.arena.dispose();
+    this.effects.dispose();
+  }
+}

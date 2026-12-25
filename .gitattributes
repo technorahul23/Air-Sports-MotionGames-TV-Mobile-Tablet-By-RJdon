@@ -1,0 +1,2 @@
+# Keep every file byte for byte: the offline version and its tests compare exact contents
+* -text

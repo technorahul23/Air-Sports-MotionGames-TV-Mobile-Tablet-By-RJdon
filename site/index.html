@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The page may contact only its own site and PeerJS. This also blocks MediaPipe's usage reporting. localhost is for tests. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data: https://0.peerjs.com wss://0.peerjs.com http://localhost:* ws://localhost:*">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b22">
+<title>Air Sports TV</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+<main id="app">
+  <section id="launch" class="launch" hidden>
+    <h1>Air Sports <b>TV</b></h1>
+    <nav>
+      <button id="play" class="giant blue"><strong>Play on this screen</strong><span>TV, or a laptop plugged into it. Your phone is the camera</span></button>
+      <button id="cast" class="giant"><strong>This device only</strong><span>Its own camera. Show it on the TV by cable. Casting works too, but lags</span></button>
+      <button id="code" class="giant orange"><strong>Enter a code</strong><span>On the phone, if the QR code won't scan</span></button>
+    </nav>
+    <p class="more"><button id="install" class="plain" hidden>Install the game</button><button id="shots" class="plain">Shot test</button><button id="check" class="plain">Screen check</button></p>
+    <p class="version"></p>
+  </section>
+  <section id="stopped" class="card stopped" hidden><h2></h2><p></p><p class="fine"></p></section>
+</main>
+<script>
+// Written for very old browsers, so they explain themselves instead of showing a blank page.
+(function () {
+  var title = '', text = '';
+  try { new Function('class A { static {} } var a = {}; a?.b ?? 1; a.c ??= 2;'); } catch (e) {
+    title = 'This browser is too old';
+    text = 'It needs Chrome 94 or newer inside. On the TV, open the Play Store, update "Android System WebView" and TV Bro, then try again.';
+  }
+  if (location.protocol === 'file:') {
+    title = 'Open this from its web address';
+    text = 'Opening the file directly doesn\'t work. Upload the folder first, then use the https address.';
+  }
+  if (!title) return;
+  var gl = false;
+  try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
+  var box = document.getElementById('stopped');
+  var chrome = /Chrome\/([\d.]+)/.exec(navigator.userAgent);
+  box.children[0].textContent = title;
+  box.children[1].textContent = text;
+  box.children[2].textContent = 'Browser: ' + (chrome ? 'Chrome ' + chrome[1] : navigator.userAgent) + '. WebGL 2: ' + (gl ? 'yes' : 'no') + '.';
+  box.hidden = false;
+  window.STOPPED = true;
+})();
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+Pinned copies, taken from npm on 2026-12-24. Do not edit.
+
+three 0.188.0             MIT
+peerjs 1.5.5              MIT
+qrcode-generator 2.0.4    MIT (Kazuhiko Arase; licence at the top of the file)
+@mediapipe/tasks-vision 1.5.0   Apache 2.0
+pose_landmarker_lite.task       Apache 2.0, float16, version 1
+
+MediaPipe 1.5.0 sends usage metrics to Google and has no off switch.
+The Content-Security-Policy line in index.html blocks that. Keep it.
