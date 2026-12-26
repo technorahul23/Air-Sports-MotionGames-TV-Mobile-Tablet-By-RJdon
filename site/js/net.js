@@ -1,7 +1,7 @@
 // Pairing and messages between the TV and the phone, over PeerJS.
 import { DEV, VERSION } from './config.js';
 import { median } from './check.js';
-import { DOT, PING, PONG, POSE, packDot, packPing, packPose, unpack, isNewer, asBuffer } from './packets.js';
+import { DOT, PING, PONG, POSE, POSE_VERSION, packDot, packPing, packPose, unpack, isNewer, asBuffer } from './packets.js';
 
 const PREFIX = 'airsportstv-';
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so a code never spells a word
@@ -28,6 +28,52 @@ const peerOptions = () => (DEV.peerPort
   ? { host: location.hostname, port: DEV.peerPort, path: '/', secure: false, config: { iceServers: [] } }
   : {});
 
+// What a page keeps for the next visit. A private window keeps nothing
+const keep = {
+  get(name) { try { return localStorage.getItem(name); } catch { return null; } },
+  set(name, value) { try { if (value === null) localStorage.removeItem(name); else localStorage.setItem(name, value); } catch { /* private window */ } },
+};
+// The phone remembers the TV it was paired with
+export const myTv = { get code() { return cleanCode(keep.get('myTv')); }, set code(v) { keep.set('myTv', v || null); } };
+
+// This screen's own code. It is the same at every visit, so that a phone that knows it joins by itself. The token shows the pairing server that the code is ours.
+function newCode() {
+  const own = { code: pick(4, LETTERS), token: pick(24, 'abcdefghjkmnpqrstuvwxyz23456789') };
+  keep.set('tv', JSON.stringify(own));
+  return own;
+}
+function savedCode() {
+  try { const own = JSON.parse(keep.get('tv')); if (cleanCode(own.code).length === 4 && own.token) return own; } catch { /* first visit */ }
+  return newCode();
+}
+// Two tabs on one computer can't both have it. The one that people see gets it, or a phone would join a tab that was forgotten behind the others.
+// With two windows side by side the second gets a code for this visit only, null here. A page that was just reloaded may need a moment to let go of it.
+let mine = null, letGo = null, tabs = null, user = null; // user: the connection that works with the code now
+const ownCode = (tries = 5) => (mine ??= new Promise((ok) => {
+  if (!navigator.locks) { ok(savedCode()); return; }
+  if (!tabs && window.BroadcastChannel) { tabs = new BroadcastChannel('tv-code'); tabs.onmessage = lend; }
+  const ask = (left) => navigator.locks.request('tv-code', { ifAvailable: true }, (lock) => {
+    if (lock) { ok(savedCode()); return new Promise((done) => { letGo = done; }); } // held for as long as this page is open and seen
+    tabs?.postMessage('please');
+    if (left) setTimeout(ask, 250, left - 1); else { mine = null; ok(null); }
+  }).catch(() => ok(savedCode()));
+  ask(tries);
+}));
+// Another page asks for the code. No timers here: they hardly run in a hidden page
+function lend() {
+  if (!letGo || (user && !document.hidden)) return;
+  const done = letGo;
+  letGo = mine = null;
+  if (user?.own) { user.lent = true; user.changeCode(null); }
+  done();
+}
+// Somebody came back to the page that had given it up
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !user?.lent || user.state === 'connected') return;
+  const own = await ownCode(16); // the other page may just be closing, and that takes a moment
+  if (own && user?.lent && user.state !== 'connected') { user.lent = false; user.changeCode(own); }
+});
+
 export class Emitter {
   constructor() { this.handlers = {}; }
   on(name, fn) { (this.handlers[name] ??= []).push(fn); return this; }
@@ -46,12 +92,14 @@ class Link extends Emitter {
 
   async start() {
     try { this.Peer = await loadPeer(); } catch { this.emit('problem', 'server'); return; }
+    if (this.ended) return;
     this.register();
     this.timer = setInterval(() => this.tick(), 500);
   }
 
   // For good, when another camera is chosen
   close() {
+    this.ended = true;
     clearInterval(this.timer);
     this.handlers = {};
     this.drop();
@@ -61,11 +109,13 @@ class Link extends Emitter {
   }
 
   register() {
-    const peer = new this.Peer(this.makeId(), peerOptions());
+    const peer = new this.Peer(this.makeId(), { ...peerOptions(), ...this.proof });
     this.peer = peer;
-    const slow = setTimeout(() => { if (!peer.open) this.emit('problem', 'server'); }, 10000);
-    peer.on('open', () => { clearTimeout(slow); this.backoff = 1000; this.emit('problem', null); this.registered(); });
+    const slow = setTimeout(() => { if (!peer.open) this.emit('problem', 'server'); }, 10000), patience = this.patience;
+    const quiet = patience && setTimeout(() => { if (this.peer !== peer || peer.open) return; clearTimeout(slow); this.peer = null; peer.destroy(); this.unheard(); this.register(); }, patience);
+    peer.on('open', () => { clearTimeout(slow); clearTimeout(quiet); this.backoff = 1000; this.emit('problem', null); this.registered(); });
     peer.on('error', (e) => {
+      clearTimeout(quiet); // it did answer, or there is no internet. Either way "disconnected" goes on from here
       if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) this.emit('problem', 'server');
       this.peerError(e.type);
     });
@@ -115,13 +165,44 @@ class Link extends Emitter {
 }
 
 export class TvLink extends Link {
-  constructor() { super(); this.phone = null; this.session = 0; this.resetStats(); }
+  constructor() { super(); this.phone = null; this.session = 0; this.own = null; this.lent = false; this.asked = 0; this.taken = 0; this.resetStats(); }
+
+  async start() { user = this; this.own = await ownCode(); if (!this.ended) return super.start(); }
+  close() { super.close(); if (user === this) user = null; }
 
   resetStats() { this.pings = []; this.clocks = []; this.lastStart = [0, 0]; this.lags = []; this.phonePerf = null; this.seq = -1; this.got = 0; this.late = 0; this.path = null; this.slow = false; }
 
-  makeId() { this.code = pick(4, LETTERS); return PREFIX + this.code; }
+  makeId() { this.code = this.own ? this.own.code : pick(4, LETTERS); return PREFIX + this.code; }
+  get proof() { return this.own ? { token: this.own.token } : null; }
+
+  // After a crash the server may still count the old page as online. It then takes this one in without a word, and nobody could tell whether the code works.
+  // Leaving frees the code, so it is asked for once more. After 4 seconds without an answer there is a new code for this visit; the old one gets its next chance at the next visit
+  get patience() { return this.own ? [2400, 1600][this.asked] : 0; }
+  unheard() { if (++this.asked > 1) this.own = null; }
+
+  // Somebody else has our code: ask twice more, then take another one for good
+  peerError(type) {
+    if (type !== 'unavailable-id' || !this.own) return;
+    this.backoff = 500;
+    if (++this.taken > 2) { this.taken = 0; this.own = newCode(); mine = Promise.resolve(this.own); }
+  }
+
+  // Another code from now on, so a phone that knew the old one no longer gets in. null: one for this visit only
+  changeCode(own = newCode()) {
+    const { peer } = this;
+    this.own = own;
+    mine = own && Promise.resolve(own);
+    this.drop();
+    this.phone = null;
+    this.asked = 0;
+    this.peer = null;
+    if (peer) peer.destroy();
+    this.setState('waiting', 'again');
+    if (this.Peer) this.register(); // otherwise it's still loading, and start() goes on from here
+  }
 
   registered() {
+    this.asked = 9; // it answers, so from now on it may take its time
     this.emit('code', this.code);
     this.setState(this.state === 'starting' ? 'waiting' : this.state);
     this.peer.off('connection');
@@ -152,7 +233,7 @@ export class TvLink extends Link {
 
   message(m, conn) {
     if (m.t === 'hello') {
-      conn.send({ t: 'welcome', v: VERSION });
+      conn.send({ t: 'welcome', v: VERSION, pose: POSE_VERSION, code: this.own ? this.own.code : undefined }); // a code that is only for this visit isn't worth remembering
       this.phoneVersion = String(m.v).slice(0, 12);
       this.setState('connected');
       this.emit('hello');
@@ -166,10 +247,10 @@ export class TvLink extends Link {
   }
 
   // The same "swing started" comes up to four times. Act on the first copy only.
-  swing({ player, id, at }) {
+  swing({ player, id, at, flat }) {
     if (!(player === 0 || player === 1) || id <= this.lastStart[player]) return;
     this.lastStart[player] = id;
-    this.emit('start', { player, id, at: this.toLocal(at) });
+    this.emit('start', { player, id, at: this.toLocal(at), flat }); // flat: a cricket stroke that began sideways. Copies in position packets don't say
   }
 
   // The phone's clock, turned into this screen's clock. The quickest ping gives the best estimate.
@@ -254,11 +335,13 @@ function phoneId() {
   } catch { return fresh; }
 }
 
-// States: connecting, connected, retrying (quietly), paused (needs a tap), failed (with a reason).
+// States: connecting, connected, retrying (quietly), waiting (for the game to open on the TV), paused (needs a tap), failed (with a reason).
 export class PhoneLink extends Link {
-  constructor(code) {
+  // patient: this phone knows the TV, so it waits until the game is open there
+  constructor(code, { patient = false } = {}) {
     super();
     this.code = code;
+    this.patient = patient;
     this.phone = phoneId();
     this.session = 0;
     this.seq = 0;
@@ -271,12 +354,13 @@ export class PhoneLink extends Link {
   }
 
   makeId() { return PREFIX + 'phone-' + pick(12, 'abcdefghjkmnpqrstuvwxyz23456789'); }
-  registered() { if (!this.events && ['connecting', 'retrying'].includes(this.state)) this.connect(); }
+  registered() { if (!this.events && ['connecting', 'retrying', 'waiting'].includes(this.state)) this.connect(); }
 
   peerError(type) {
     if (type !== 'peer-unavailable' || this.state === 'connected') return;
-    if (this.paired) this.tryAt = Math.min(this.tryAt, now() - 6000); // try again in 2 seconds
+    if (this.paired || this.patient) this.tryAt = Math.min(this.tryAt, now() - 6000); // try again in 2 seconds
     else this.fail('nocode');
+    if (this.patient && this.state === 'connecting') this.setState('waiting');
   }
 
   fail(reason) { this.drop(); this.setState('failed', reason); }
@@ -330,6 +414,8 @@ export class PhoneLink extends Link {
       this.paired = true;
       this.tries = 0;
       this.tvVersion = m.v;
+      if (m.code) { this.patient = true; myTv.code = m.code; } // an older TV makes a new code each time: nothing to remember
+      this.deep = m.pose >= 2; // an older TV refuses the longer position packets
       this.setState('connected');
     }
     else if (m.t === 'busy') this.fail('busy');
@@ -344,10 +430,9 @@ export class PhoneLink extends Link {
   tick() {
     const t = now();
     if (this.state === 'connected' && t - this.heard > SILENCE) this.retry();
-    else if (this.state === 'retrying' && t - this.lostAt > 20000) this.pause();
-    else if (['connecting', 'retrying'].includes(this.state) && t - this.tryAt > 8000) {
-      if (this.state === 'connecting' && this.tries >= 3) this.fail('timeout');
-      else this.connect();
+    else if (this.state === 'retrying' && t - this.lostAt > 20000) { if (this.patient && !document.hidden) this.setState('waiting'); else this.pause(); }
+    else if (['connecting', 'retrying', 'waiting'].includes(this.state) && t - this.tryAt > 8000) {
+      if (this.state === 'connecting' && this.tries >= 3) { if (this.patient) { this.setState('waiting'); this.connect(); } else this.fail('timeout'); } else this.connect();
     }
   }
 
@@ -376,13 +461,13 @@ export class PhoneLink extends Link {
   // time is when the camera frame reached this page
   sendPose(time, players, bodies) {
     const starts = this.repeats.map((r) => r.start);
-    if (this.sendQuick((seq) => packPose(seq, time, players, starts, bodies))) this.repeats = this.repeats.filter((r) => --r.left > 0);
+    if (this.sendQuick((seq) => packPose(seq, time, players, starts, bodies, this.deep))) this.repeats = this.repeats.filter((r) => --r.left > 0);
   }
 
   // Swings go on the reliable connection at once, and "started" again in the next three position packets.
   sendSwing(e) {
     if (e.kind === 'start') {
-      this.send({ t: 'start', player: e.player, id: e.id, at: e.at });
+      this.send({ t: 'start', player: e.player, id: e.id, at: e.at, flat: e.flat });
       this.repeats.push({ start: { player: e.player, id: e.id, at: e.at }, left: 3 });
     } else this.send({ t: 'shot', player: e.player, id: e.id, type: e.type, power: e.power, dir: e.dir, lift: e.lift, at: e.at });
   }

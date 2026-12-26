@@ -62,20 +62,21 @@ export class Players {
 
 // One Euro filter: steady when still, hardly any lag when fast. "size" makes speed relative to the player.
 class OneEuro {
-  constructor() { this.t = null; }
+  constructor(calm, eager) { this.calm = calm; this.eager = eager; this.t = null; }
   next(value, t, size) {
     if (this.t === null || t - this.t > 300) { this.t = t; this.x = value; this.dx = 0; return value; }
     const dt = Math.max(0.001, (t - this.t) / 1000);
     const blend = (cutoff) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
     this.dx += blend(6) * ((value - this.x) / dt / size - this.dx);
-    this.x += blend(1.6 + 2 * Math.abs(this.dx)) * (value - this.x);
+    this.x += blend(this.calm + this.eager * Math.abs(this.dx)) * (value - this.x);
     this.t = t;
     return this.x;
   }
 }
 
+// With one player the tracker already smooths a little by itself, so there is less left to do here. With two it doesn't.
 export class Smoother {
-  constructor() { this.filters = KEY.map(() => [new OneEuro(), new OneEuro()]); }
+  constructor(count = 1) { const make = () => (count > 1 ? new OneEuro(1.6, 2) : new OneEuro(2, 5)); this.filters = KEY.map(() => [make(), make()]); }
   next(body, t) {
     return KEY.map((k, i) => {
       const q = body.p[k];

@@ -9,8 +9,8 @@ export function blob(size, strength = 0.5) {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 4, 32, 32, 31);
-  r.addColorStop(0, `rgba(4,3,24,${strength})`);
-  r.addColorStop(1, 'rgba(4,3,24,0)');
+  r.addColorStop(0, `rgba(3,5,6,${strength})`);
+  r.addColorStop(1, 'rgba(3,5,6,0)');
   g.fillStyle = r;
   g.fillRect(0, 0, 64, 64);
   const m = new Mesh(new PlaneGeometry(size, size), new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false }));

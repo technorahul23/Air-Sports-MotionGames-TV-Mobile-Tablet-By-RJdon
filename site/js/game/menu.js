@@ -3,23 +3,29 @@ import { make, put, hide, list, css, icon, iconOf, art, hasArt } from './art.js'
 
 const LOGO = `<div class="m-logo"><b>Air Sports</b><em><span>TV</span></em>${icon('shuttle')}</div>`;
 const FOOT = '<div class="m-foot"><nav class="m-small" data-p="items"></nav><div class="m-go"><nav data-p="main"></nav><p class="m-hold" data-p="hold"></p></div></div>';
-const STEPS = ['Scan with your phone\'s camera', 'Allow the camera', 'Stand the phone facing you'];
+const STEPS = ['Scan with your phone\'s camera', 'Allow the camera', 'Stand the phone facing you, straight under the TV'];
+// Where the camera belongs: seen from the side, the TV with the camera under it, and the player 2 to 2.5 metres away
+const SPOT = '<svg viewBox="0 0 150 62"><path class="f-floor" d="M4 58h142"/><path class="f-tv" d="M9 6h5v26H9z"/><circle class="f-eye" cx="14" cy="38" r="3.4"/><path class="f-sight" d="M18 38L128 12M18 38l110 20"/><path class="f-tv" d="M10 41h6v17h-6z"/><circle class="f-who" cx="128" cy="17" r="4.6"/><path class="f-who" d="M123.5 24h9l-1.4 16 1.6 17h-3.6l-1.1-14-1.1 14h-3.6l1.6-17z"/><text x="72" y="55">2 to 2.5 m</text></svg>';
 const SAFETY = 'Empty hands. Clear 2 metres around you.';
 
 // The frame of each screen. data-p names the parts, which PARTS below keeps up to date. An unknown screen looks like 'help'.
 const LAYOUT = {
   pair: `<div class="m-intro">${LOGO}<ol class="m-steps" data-p="steps"></ol><nav class="m-small" data-p="items"></nav><nav data-p="main"></nav></div>
     <div class="m-scan"><div class="m-qr" data-p="qr"></div><div class="m-code" data-p="code"></div><p class="m-text" data-p="text"></p></div>`,
-  home: `<div class="m-head">${LOGO}<p class="m-chip" data-p="text"></p></div><nav class="m-cards" data-p="cards"></nav><div class="m-under"><nav class="m-small" data-p="items"></nav><p class="m-hint" data-p="hint"></p></div>`,
+  home: `<div class="m-head">${LOGO}<p class="m-chip" data-p="text"></p></div><nav class="m-cards" data-p="cards"></nav>${FOOT}`,
   setup: `<div class="m-hero" data-p="hero"></div><div class="m-head"><h1 data-p="title"></h1><p class="m-text" data-p="text"></p></div><div class="m-rows" data-p="rows"></div>${FOOT}`,
   how: `<div class="m-hero" data-p="hero"></div><div class="m-head"><h1 data-p="title"></h1></div><ol class="m-steps" data-p="steps"></ol>${FOOT}`,
   settings: `<div class="m-head"><h1 data-p="title"></h1><p class="m-text" data-p="text"></p></div><div class="m-rows" data-p="rows"></div>${FOOT}`,
-  place: `<div class="m-head"><h1 data-p="title"></h1><p class="m-safe" data-p="safety"></p></div><div class="m-live"><div class="m-frame" data-p="picture"></div><div class="m-ring" data-p="progress"></div></div><div class="m-say"><p class="m-message" data-p="text"></p><p class="m-hint" data-p="hint"></p></div><nav class="m-small" data-p="items"></nav><nav data-p="main"></nav>`,
+  place: `<div class="m-head"><h1 data-p="title"></h1><p class="m-safe" data-p="safety"></p></div>
+    <div class="f-place"><div class="f-side"><ul class="f-lights" data-p="lights"></ul><div class="f-where" data-p="where">${SPOT}<p></p></div></div><div class="m-live"><div class="m-frame" data-p="picture"></div><div class="m-ring" data-p="progress"></div></div></div>
+    <div class="f-bottom"><div class="f-anyway"><nav data-p="main"></nav><p class="m-hold" data-p="hold"></p></div><div class="m-say"><p class="m-message" data-p="text"></p><p class="m-hint" data-p="hint"></p></div><nav class="m-small" data-p="items"></nav></div>`,
+  lesson: `<div class="f-lesson"><p class="f-part" data-p="part"></p><h1 data-p="title"></h1><p class="m-text" data-p="text"></p><div class="f-marks" data-p="marks"></div><p class="f-answer" data-p="answer"></p><p class="m-hint" data-p="hint"></p></div>${FOOT}`,
   learn: `<div class="m-live"><div class="m-frame" data-p="picture"></div></div><p class="m-message" data-p="text"></p><nav class="m-small" data-p="items"></nav>`,
   pause: `<div class="m-sheet"><h1 data-p="title"></h1><p class="m-text" data-p="text"></p><div class="m-score" data-p="score"></div><nav data-p="main"></nav><p class="m-hold" data-p="hold"></p><nav class="m-small" data-p="items"></nav></div>`,
   results: `<div class="m-head"><h1 data-p="title"></h1><p class="m-text" data-p="text"></p></div><div class="m-final"><div class="m-score" data-p="score"></div><p class="m-streak" data-p="streak"></p></div><dl class="m-stats" data-p="stats"></dl>${FOOT}`,
   help: `<div class="m-card"><div class="m-top"><div class="m-badge" data-p="icon"></div><h1 data-p="title"></h1></div><p class="m-text" data-p="text"></p><dl class="m-stats" data-p="stats"></dl><div class="m-ask"><nav class="m-small" data-p="items"></nav><nav data-p="main"></nav></div><p class="m-hold" data-p="hold"></p></div>`,
 };
+const LIGHTS = { camera: 'Camera', light: 'Light', place: 'Place' };
 const RING = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="43"/><circle class="m-arc" cx="50" cy="50" r="43" pathLength="1"/></svg>';
 
 const words = (key, spare) => (e, s) => { const t = s[key] ?? spare; hide(e, !t); put(e, t); };
@@ -88,7 +94,16 @@ const items = (choose, build, fill) => (e, s) => {
 };
 
 const PARTS = {
-  title: words('title'), text: words('text'), hint: words('hint'), hold: words('hold'), safety: words('safety', SAFETY),
+  title: words('title'), text: words('text'), hint: words('hint'), hold: words('hold'), safety: words('safety', SAFETY), part: words('part'),
+  // The lesson: what they did, in green or amber, and a tick for each right swing
+  answer(e, s) { put(e, s.answer); e.className = `f-answer ${s.mood || ''}`; },
+  marks(e, s) { hide(e, !(s.tries > 1)); list(e, Array.from({ length: s.tries || 0 }, (_, id) => ({ id })), () => make('i', '', null, icon('check')), (i, q) => i.classList.toggle('on', q.id < s.marks)); },
+  where(e, s) { hide(e, !s.where); put(e.lastChild, s.where); },
+  // Three lights: camera, light and place, each with one line
+  lights(e, s) {
+    hide(e, !s.lights);
+    list(e, s.lights || [], () => make('li', '', null, '<i></i><b></b><span></span>'), (li, q) => { li.className = q.state; put(li.children[1], LIGHTS[q.id] || q.id); put(li.lastChild, q.text); });
+  },
   cards: items((q) => q.big, newCard, fillCard),
   main: items((q) => q.main && !q.big, newButton, fillButton),
   items: items((q) => !q.main && !q.big, newButton, fillButton),
@@ -149,7 +164,7 @@ export class Menu {
     root.classList.add('menu');
     root.hidden = true;
     this.wipes = ['a', 'b'].map((side, i) => make('i', `m-wipe ${side}`, root).animate(
-      [{ opacity: 1, transform: 'translateX(-190%) skewX(-14deg)' }, { opacity: 1, transform: 'translateX(270%) skewX(-14deg)' }], { duration: 520, delay: i * 70, easing: 'cubic-bezier(.5,0,.3,1)' }));
+      [{ opacity: 1, transform: 'translateX(-190%)' }, { opacity: 1, transform: 'translateX(270%)' }], { duration: 520, delay: i * 70, easing: 'cubic-bezier(.5,0,.3,1)' }));
     for (const w of this.wipes) w.cancel();
     this.ring = make('span', 'm-hand', null, `${RING}${icon('hand')}`);
 
@@ -179,10 +194,10 @@ export class Menu {
     el.style.setProperty('--win', css(screen.score?.colors?.[screen.score.won]) || '');
     for (const [name, e] of parts) PARTS[name](e, screen);
     this.root.hidden = el.hidden = false;
-    const main = (screen.items || []).find((q) => q.main);
+    const main = (screen.items || []).find((q) => q.main), had = this.now.main;
     this.now.main = main ? [...el.querySelectorAll('button')].find((b) => b.press[0] === main.id && b.press.length === 1) : null;
     // On the QR screen nothing is lit at first: one more press of OK would choose the TV's own camera, which it doesn't have
-    if (screen.id !== 'pair' && (fresh || document.activeElement === document.body)) (this.now.main || el.querySelector('button'))?.focus({ preventScroll: true });
+    if (screen.id !== 'pair' && (fresh || document.activeElement === document.body || (this.now.main && !had))) (this.now.main || el.querySelector('button'))?.focus({ preventScroll: true });
     if (fresh) for (const w of this.wipes) w.play();
   }
 

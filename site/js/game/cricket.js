@@ -1,32 +1,48 @@
 // Cricket: the bowler, the bat, the ball in play, the fielders and the rules. Nothing is drawn here, so whole matches can be tested without a screen.
 // Metres and seconds. The batter stands at the near end (z = 8.84) and looks towards -z, where the bowler comes from. x grows to the right.
 import { Clock } from './clock.js';
+import { Timing } from './timing.js';
 
-// For the batter: window = how early or late a swing may be, time = seconds a fast ball takes to arrive, tell = how long before
-// the ball leaves the hand the pitch marker shows, run = running speed.
+// For the batter: window = how early or late a swing may be, ready = seconds of the stroke that show before bat meets ball, time = seconds
+// a fast ball takes to arrive, tell = how long before the ball leaves the hand the pitch marker shows, run = running speed.
 // For the bowler and the field: stumps = how often a ball would hit them, mix = how often each kind of ball comes,
 // field = running speed, safe = how often a catch is held, target = what a single player has to beat.
 export const LEVELS = {
-  easy: { window: 0.28, time: 1.25, tell: 1.6, run: 1.2, stumps: 0.28, mix: { pace: 6, spin: 3, slower: 1 }, field: 4.6, safe: 0.35, target: [8, 12] },
-  medium: { window: 0.2, time: 1, tell: 0.7, run: 1.08, stumps: 0.42, mix: { pace: 5, spin: 3, slower: 1.5, yorker: 1.2, short: 1 }, field: 5.6, safe: 0.55, target: [12, 17] },
-  pro: { window: 0.15, time: 0.8, tell: 0.12, run: 1, stumps: 0.5, mix: { pace: 4, spin: 3, slower: 2, yorker: 2, short: 1.5 }, field: 6.4, safe: 0.72, target: [15, 21] },
+  easy: { window: 0.28, ready: 0.09, time: 1.05, tell: 1.6, run: 1.2, stumps: 0.28, mix: { pace: 6, spin: 3, slower: 1 }, field: 4.6, safe: 0.35, target: [8, 12] },
+  medium: { window: 0.2, ready: 0.06, time: 0.88, tell: 0.7, run: 1.08, stumps: 0.42, mix: { pace: 5, spin: 3, slower: 1.5, yorker: 1.2, short: 1 }, field: 5.6, safe: 0.55, target: [12, 17] },
+  pro: { window: 0.15, ready: 0.045, time: 0.72, tell: 0.12, run: 1, stumps: 0.5, mix: { pace: 4, spin: 3, slower: 2, yorker: 2, short: 1.5 }, field: 6.4, safe: 0.72, target: [15, 21] },
 };
+// Practice balls: slow, straight, and always on the stumps
+const NETS = { ...LEVELS.easy, time: 1.3, stumps: 1, mix: { pace: 1 } };
 // time: how much longer than a fast ball. kmh: what the screen says. pitch: where it bounces (z). high: how high it reaches the bat. turn: sideways off the pitch
 export const BALLS = {
   pace: { name: 'PACE', time: 1, kmh: [126, 143], pitch: [3.6, 5.6], high: [0.65, 1], swing: 0.16, turn: 0.08 },
-  spin: { name: 'SPIN', time: 1.55, kmh: [76, 92], pitch: [3.2, 5.4], high: [0.5, 0.8], swing: 0.12, turn: 0.42 },
-  yorker: { name: 'YORKER', time: 0.96, kmh: [134, 148], pitch: [7.9, 8.15], high: [0.12, 0.2], swing: 0.1, turn: 0 },
-  slower: { name: 'SLOWER BALL', time: 1.42, kmh: [94, 108], pitch: [4.6, 6.2], high: [0.5, 0.75], swing: 0.05, turn: 0.05 },
+  spin: { name: 'SPIN', time: 1.3, kmh: [76, 92], pitch: [3.2, 5.4], high: [0.5, 0.8], swing: 0.12, turn: 0.42 },
+  yorker: { name: 'YORKER', time: 0.96, kmh: [134, 148], pitch: [7.2, 7.5], high: [0.1, 0.17], swing: 0.1, turn: 0 },
+  slower: { name: 'SLOWER BALL', time: 1.25, kmh: [94, 108], pitch: [4.6, 6.2], high: [0.5, 0.75], swing: 0.05, turn: 0.05 },
   short: { name: 'BOUNCER', time: 1, kmh: [128, 142], pitch: [0.2, 1.6], high: [1.25, 1.5], swing: 0.05, turn: 0.05 },
 };
 export const ROPE = 60, STUMPS = 10.06, CREASE = 8.84, HIT = 8.15; // HIT: where bat meets ball
 export const BALLS_EACH = 12, WICKETS = 3;                         // two overs
-const RELEASE = { y: 2.15, z: -8.2 }, RUN_UP = 2.1;
+export const RUN_UP = 2.1;
+const RELEASE = { y: 2.15, z: -8.2 };
+const STEP_IN = 0.2;                                               // metres forward or back that count as a step. Bending over side-on can look like a little less
+const EARLY = 0.8, TURN = 1;                                       // seconds a run that began with one knee goes at full speed, and how long the second knee may take
 const RUN = 2 * CREASE;                                            // one run, metres
+const SPARE = 0.8, PROMISE = 1.1;                                  // seconds to spare before the screen says RUN!, and how long it says so at least: until a slow player has read it, moved, and been seen
 const THROW = 27, PICK = 0.55, REACH = 1.2, FREEZE = 0.055, G = 9.81;
 const STEP = 1 / 100, MOST = 1000;                                 // the ball in play is worked out ahead, up to ten seconds
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 const rad = Math.PI / 180;
+// How far the batter goes down the pitch, or back, when the player stands this many metres from where they stood
+export const stride = (z) => clamp((z - clamp(z, -STEP_IN, STEP_IN)) * 1.6, -0.4, 0.4);
+
+// Where the bowler is, t seconds after setting off: 0.8 seconds to get going, then an even run, and after the ball has gone (at RUN_UP) he slows down by himself
+export function bowlerZ(kind, t) {
+  const spin = kind === 'spin', v = spin ? 3.6 : 6.5, d = spin ? 2 : 3.6, f = t / RUN_UP;
+  if (f > 1) return -9 + d * (1 - Math.exp((-v / d) * (t - RUN_UP)));
+  return -9 - 0.8 * v * RUN_UP + (f < 0.4 ? (v * RUN_UP * Math.max(0, f) ** 2) / 0.8 : v * RUN_UP * (f - 0.2));
+}
 
 // Where the fielders stand for a right-hander: [angle, metres], 0 = straight behind the bowler, + = off side (right). One field an over
 const FIELDS = [
@@ -79,24 +95,28 @@ const newInnings = (human, name) => ({ human, name, runs: 0, balls: 0, wickets: 
 
 export class Match {
   // mode: 'solo' (chase a target), 'versus' (two innings, then the higher score wins), 'demo' (behind the menus)
-  constructor({ mode = 'solo', levels = ['medium', 'medium'], hands = ['right', 'right'], lag = 0.05, random = Math.random } = {}) {
-    Object.assign(this, { mode, levels, hands, random, handlers: {} });
+  // timing: how late this camera and screen usually are (see timing.js), 0 for mouse and keys. nets: practice balls for each player, which don't count
+  constructor({ mode = 'solo', levels = ['medium', 'medium'], hands = ['right', 'right'], lag, timing = lag === 0 ? { wait: 0, lag: 0 } : null, nets = 0, random = Math.random } = {}) {
+    Object.assign(this, { mode, levels, hands, random, nets, practice: nets, handlers: {} });
     this.clock = new Clock();
-    this.lags = [lag, lag];
+    this.timing = [0, 1].map(() => new Timing(timing || undefined));
     const [low, high] = LEVELS[levels[0]].target;
     this.target = mode === 'solo' ? Math.round(low + random() * (high - low)) : null; // runs needed to win
     this.innings = [newInnings(0, 'P1')];
     this.ball = { x: 0, y: 1, z: -20, live: false };
-    this.meet = { x: 0, y: 0, z: HIT, at: Infinity };
+    this.meet = { x: 0, y: 0, z: HIT, at: Infinity }; // where and when bat meets ball
+    this.cue = { x: 0, y: 0, z: 0, at: Infinity };    // the same for the ring that asks for the swing: a little earlier, so that camera and screen can catch up
+    this.foot = { x: 0, z: 0 };                       // the batter's step for this ball: metres to the right, and towards the bowler
     this.path = new Ball();
     this.fielders = FIELDS[0].map(() => ({ x: 0, z: 0, vx: 0, vz: 0, goX: 0, goZ: 0, homeX: 0, homeZ: 0, fast: false }));
-    this.runner = { s: 0, way: 0, on: false, wait: 0, rate: 0, want: 0, speed: 0 }; // s: how far along the run, way: 0 = away from home, 1 = back
+    // s: how far along the run, way: 0 = away from home, 1 = back, stir: a knee has just moved, since: when they set off after one knee lift, back: they turn round
+    this.runner = { s: 0, way: 0, on: false, wait: 0, rate: 0, want: 0, speed: 0, stir: false, stirAt: 0, since: 0, early: false, back: false };
     this.phase = 'wait'; // wait, guard, runup, flight, field, rest, change, over
     this.since = 0;
     this.slow = 1;
     this.hold = 0;
     this.last = 0;
-    this.pending = this.blind = this.play = null;
+    this.pending = this.blind = this.play = this.tried = null;
     this.spread(true);
     this.next = this.choose();
   }
@@ -106,7 +126,7 @@ export class Match {
   get now() { return this.clock.now; }
   get side() { return this.innings[this.innings.length - 1]; }        // the innings being played
   get human() { return this.side.human; }
-  get level() { return LEVELS[this.levels[this.human]]; }
+  get level() { return this.nets > 0 ? NETS : LEVELS[this.levels[this.human]]; }
   get off() { return this.hands[this.human] === 'left' ? -1 : 1; }    // which way the off side is
   get need() { return this.target === null ? null : Math.max(0, this.target - this.side.runs); }
   get left() { return BALLS_EACH - this.side.balls; }
@@ -130,17 +150,20 @@ export class Match {
   // Everyone goes to their place for the next ball
   toGuard(first = false) {
     this.spread(first);
-    Object.assign(this.runner, { s: 0, way: 0, on: false, wait: 0, speed: 0, dare: 0 });
+    Object.assign(this.runner, { s: 0, way: 0, on: false, wait: 0, speed: 0, dare: 0, early: false, back: false, sure: false });
     this.safe = false;
-    this.pending = this.blind = this.play = null;
+    this.asked = 0;       // when the screen last said RUN! for this ball
+    this.hasty = false;   // a swing came long before the ring closed. It doesn't count, but if no other one follows, the player should hear why
+    this.pending = this.blind = this.play = this.tried = null; // tried: the swing at this ball
+    this.foot.x = this.foot.z = 0;
     this.ball.live = false;
     this.swung = false;
     this.runs = 0;
     this.slow = 1;
     this.next = this.choose();
-    this.meet.at = Infinity;
+    this.meet.at = this.cue.at = Infinity;
     this.go('guard');
-    this.emit('guard', { ball: this.next, first });
+    this.emit('guard', { ball: this.next, first, nets: this.nets });
   }
 
   // The next ball: what kind, where it bounces, and where it reaches the bat
@@ -149,19 +172,22 @@ export class Match {
     let pick = r() * all, kind = 'pace';
     for (const [name, n] of Object.entries(level.mix)) { if ((pick -= n) < 0) { kind = name; break; } }
     const k = BALLS[kind], on = kind === 'yorker' ? r() < 0.75 : r() < level.stumps;
-    const time = level.time * k.time * this.between(0.96, 1.05), pitch = this.between(...k.pitch), high = this.between(...k.high);
+    const time = level.time * k.time * this.between(0.96, 1.05), pitch = this.between(...k.pitch), high = this.nets ? this.between(0.5, 0.65) : this.between(...k.high);
     const hitX = on ? this.between(-0.07, 0.07) : off * (r() < 0.75 ? this.between(0.28, 0.6) : this.between(-0.45, -0.25));
     const turn = k.turn * this.between(0.6, 1) * (r() < 0.65 ? -off : off);
     const from = r() < 0.7 ? 0.25 : -1.15; // the bowler's hand, on one side of the stumps or the other
     const v = ((pitch - RELEASE.z) + (HIT - pitch) / 0.92) / time, t1 = (pitch - RELEASE.z) / v, t2 = time - t1;
     const straight = from + (hitX - from) * ((pitch - RELEASE.z) / (HIT - RELEASE.z));
     const b = {
-      kind, name: k.name, kmh: Math.round(this.between(...k.kmh) * (level.time < 0.9 ? 1.03 : level.time > 1.1 ? 0.88 : 1)), on, time, pitch, t1, t2, v, from, hitX, high,
+      kind, name: k.name, kmh: Math.round(this.between(...k.kmh) * (level.time < 0.8 ? 1.03 : level.time > 1 ? 0.88 : 1)), on, time, pitch, t1, t2, v, from, hitX, high,
       pitchX: straight - turn * 0.7, swing: k.swing * this.between(-1, 1), vy1: (0.036 - RELEASE.y + 0.5 * G * t1 * t1) / t1, vy2: (high - 0.036 + 0.5 * G * t2 * t2) / t2,
     };
     const spot = {}, back = time + (STUMPS - HIT) / (0.92 * v); // where it would pass the stumps
     this.fly(b, back, spot);
     b.stumpsAt = back;
+    b.late = Math.min(level.window, back - time + level.ready - 0.03); // how late a swing may be: later than this, the ball would be hit behind the stumps
+    b.full = high < 0.35 || pitch > 5; // pitched up: step in. Short: step back
+    b.short = kind === 'short';
     b.bowls = Math.abs(spot.x) < 0.15 && spot.y < 0.78;
     b.keeperZ = 16.4; // behind the camera
     b.keeperAt = time + (b.keeperZ - HIT) / (0.92 * v);
@@ -183,22 +209,41 @@ export class Match {
     out.z = b.pitch + 0.92 * b.v * u;
   }
 
-  // What the camera sees. rate: running on the spot, 0..1
-  body(human, rate) { if (human === this.human) this.runner.want = rate; }
+  // What the camera sees. rate: running on the spot, 0..1. stir: a knee or a foot has just moved
+  body(human, rate, stir = false) {
+    const q = this.runner;
+    if (human !== this.human) return;
+    q.want = rate;
+    if (stir && !q.stir) q.stirAt = this.now;
+    q.stir = !!stir;
+  }
+  // Where the player has stepped since the bowler set off
+  feet(human, x, z) { if (human === this.human) { this.foot.x = x; this.foot.z = z; } }
+  // Forward to a full ball or back for a short one: more time, and a harder hit. Never a penalty, because many rooms are small
+  get stepped() { return (this.next.full && this.foot.z > STEP_IN) || (this.next.short && this.foot.z < -STEP_IN); }
 
-  // A real swing has started. at is in the same real seconds as update().
-  swing(human, at) {
+  // A real swing has started. at is in the same real seconds as update(). flat: the bat comes round sideways, as in a pull or a cut
+  swing(human, at, flat = false) {
+    const timing = this.timing[human], seen = this.clock.real[this.clock.i];
+    if (seen && human === this.human) timing.hear(seen - at); // practice swings tell too how old a swing is when it gets here
+    if (human === this.human && this.phase === 'runup' && (this.nets || this.now - this.since > RUN_UP - 0.6)) this.hasty = true;
     if (human !== this.human || this.phase !== 'flight' || this.swung) return;
-    const error = this.clock.at(at) - this.lags[human] - this.meet.at, { window } = this.level;
-    if (error < -0.75) return; // still getting ready
+    const { next, meet, level } = this, late = this.clock.at(at) - this.cue.at, error = timing.error(late), good = this.stepped;
+    if (error < -Math.max(0.4, 2 * level.window)) { this.hasty = true; return; } // still getting ready
     this.swung = true;
-    this.side.swings++;
-    if (Math.abs(error) < 0.45) this.lags[human] = clamp(this.lags[human] + 0.12 * clamp(error, -0.08, 0.08), -0.05, 0.4); // screens and cameras are late, each in their own way
-    const off = Math.abs(error) / window, hit = {
-      error: error / window, grade: off < 0.33 ? 'perfect' : off < 0.7 ? 'good' : error < 0 ? 'early' : 'late', miss: off > 1,
-      at: off > 1 ? Math.max(this.now + 0.03, error < 0 ? this.now + 0.12 : 0) : Math.max(this.now + 0.03, this.meet.at), power: 0.5, dir: 0, lift: 0, known: false,
+    if (!this.nets) this.side.swings++;
+    if (Math.abs(error) < 0.45) timing.learn(late); // screens and cameras are late, each in their own way
+    const limit = (error < 0 ? level.window : next.late) * (good ? 1.15 : 1), off = Math.abs(error) / limit, miss = off > 1;
+    // Someone who stepped down the pitch meets the ball there, a moment sooner
+    const sooner = stride(this.foot.z) / (0.92 * next.v);
+    this.fly(next, next.time - sooner, meet);
+    meet.at -= sooner;
+    const hit = {
+      error: error / limit, grade: off < 0.33 ? 'perfect' : off < 0.7 ? 'good' : error < 0 ? 'early' : 'late', miss,
+      at: miss ? this.now + (error < 0 ? 0.12 : 0.03) : Math.max(this.now + 0.03, meet.at), power: 0.5, dir: 0, lift: 0, flat, known: false, feet: good && !miss,
     };
-    if (!hit.miss) this.pending = hit;
+    this.tried = hit;
+    if (!miss) this.pending = hit;
     this.emit('stroke', hit);
   }
 
@@ -230,7 +275,9 @@ export class Match {
 
   // Phases
 
-  guard(t) { if (t > 1.1) { this.go('runup'); this.emit('runup', { ball: this.next, time: RUN_UP }); } }
+  // Seconds before the bowler sets off. The first practice ball leaves time to hear what to do
+  get waiting() { return !this.nets ? 1.1 : this.nets === this.practice ? 3.4 : 1.8; }
+  guard(t) { if (t > this.waiting) { this.go('runup'); this.emit('runup', { ball: this.next, time: RUN_UP }); } }
 
   runup(t) {
     if (!this.next.told && t > RUN_UP - this.level.tell) { this.next.told = true; this.emit('tell', this.next); }
@@ -238,25 +285,44 @@ export class Match {
     if (!this.next.told) { this.next.told = true; this.emit('tell', this.next); }
     this.go('flight');
     this.ball.live = true;
-    this.meet.x = this.next.hitX; this.meet.y = this.next.high; this.meet.at = this.now + this.next.time;
-    this.fly(this.next, 0, this.ball);
-    this.emit('release', this.next);
+    const { next, meet, cue } = this;
+    this.lead = this.timing[this.human].lead(next.time, this.level.ready);
+    this.fly(next, next.time, meet);
+    this.fly(next, next.time - this.lead, cue);
+    meet.at = this.now + next.time;
+    cue.at = meet.at - this.lead;
+    this.fly(next, 0, this.ball);
+    this.emit('release', next);
   }
 
   flight(t, real) {
     const { next } = this, hit = this.pending;
-    if (!(real < this.hold)) this.fly(next, next.bowls ? Math.min(t, next.stumpsAt) : t, this.ball);
+    // A hit shows the ball exactly where the bat meets it, and never behind the stumps, even if the camera tells of it late
+    if (!(real < this.hold)) this.fly(next, hit ? Math.min(t, hit.at - this.since, next.stumpsAt) : next.bowls ? Math.min(t, next.stumpsAt) : t, this.ball);
     if (!next.bounced && t > next.t1) { next.bounced = true; this.emit('bounce', { x: next.pitchX, z: next.pitch }); }
     if (hit && this.now >= hit.at) { this.contact(hit, real); return; }
     if (hit) return;
-    const wait = this.swung ? 0 : Math.max(0, this.lags[this.human]) + 0.16; // the camera tells of a swing later than it happened, and a good one must still count
-    if (next.bowls && t >= next.stumpsAt + wait) { this.emit('bowled', { x: this.ball.x, y: this.ball.y, v: next.v }); this.out('bowled'); return; }
+    if (next.bowls && t >= next.stumpsAt + this.grace) {
+      this.emit('bowled', { x: this.ball.x, y: this.ball.y, v: next.v });
+      this.hitAt = this.now;
+      this.path.hit({ x: this.ball.x, y: Math.max(0.15, this.ball.y), z: STUMPS + 0.1 }, 5, (180 + (this.random() - 0.5) * 50) * rad, 0.15); // it drops and rolls on
+      if (this.nets) this.dead('net', 'bowled'); else this.out('bowled');
+      return;
+    }
     if (!next.bowls && t >= next.keeperAt) { this.ball.live = false; this.emit('keeper', { swung: this.swung }); this.dead('dot'); }
+  }
+
+  // The camera tells of a swing later than it was made, and one that was in time must still count. So the stumps wait for news of the last
+  // swing that would have been good. Longer while nobody knows yet how late this camera is
+  get grace() {
+    if (this.swung) return 0;
+    const { next } = this, timing = this.timing[this.human], sure = timing.heard > 1 || this.side.balls > 2 || timing.base === 0;
+    return Math.max(0, next.time - this.lead + timing.lag + next.late + timing.wait + (sure ? 0.04 : 0.15) - next.stumpsAt);
   }
 
   // Bat meets ball: everything freezes for a moment, then it flies. The direction may still arrive during the freeze.
   contact(hit, real) {
-    if (!hit.met) { hit.met = true; hit.free = real + FREEZE; this.hold = hit.free + 0.06; this.emit('contact', hit); return; }
+    if (!hit.met) { hit.met = true; hit.free = real + FREEZE; this.hold = hit.free + 0.02; this.emit('contact', hit); return; }
     if (real < hit.free || (!hit.known && real < this.hold)) return; // a little longer for a late direction, but never for good
     this.hold = Math.min(this.hold, real);
     this.pending = null;
@@ -273,7 +339,7 @@ export class Match {
     const [a, b, c] = hit.chance;
     // Early pulls it to the leg side, late lets it go to the off side
     let angle = hit.dir * 78 + e * 30 * off + (this.next.hitX > 0 ? 6 : -6) + (a - 0.5) * 14, up = 3 + 27 * clamp(0.3 + 0.62 * hit.lift + 0.7 * (hit.power - 0.5), 0, 1) - e * 7 + (b - 0.5) * 6;
-    let speed = (9 + 25 * hit.power) * clean + (hit.grade === 'perfect' ? 5 : 0);
+    let speed = (9 + 25 * hit.power) * clean + (hit.grade === 'perfect' ? 5 : 0) + (hit.feet ? 3 : 0);
     if (far > 0.8) { // only an edge
       if (e > 0) { angle = off * (128 + 40 * a); up = 4 + 14 * b; speed = 15 + 8 * c; } else { angle = -off * (20 + 60 * a); up = 42 + 18 * b; speed = 13 + 6 * c; }
       hit.edge = true;
@@ -282,8 +348,7 @@ export class Match {
     Object.assign(hit, { angle: ((angle + 540) % 360) - 180, up, speed });
     this.path.hit(this.from, speed, hit.angle * rad, Math.max(1, up) * rad);
     if (!bend) {
-      side.hits++;
-      if (hit.grade === 'perfect') side.perfect++;
+      if (!this.nets) { side.hits++; if (hit.grade === 'perfect') side.perfect++; }
       this.go('field');
       this.since = this.hitAt;
     }
@@ -338,6 +403,12 @@ export class Match {
   field(t, real, dt) {
     const { play, path, ball } = this;
     if (real < this.hold) return;
+    if (this.nets) { // nobody runs in practice, and nobody is out
+      if (t >= play.at && play.end === 'field') play.taken = true;
+      path.place(play.taken ? play.at : t, ball);
+      if (t > Math.min(play.at + 0.3, 2)) this.dead('net');
+      return;
+    }
     this.running(dt, t);
     if (play.end !== 'field') { // on its way over the rope
       path.place(t, ball);
@@ -353,7 +424,7 @@ export class Match {
     }
     if (t < play.throwAt) { // in the hand, or on the grass after a dropped catch
       const f = play.by >= 0 ? this.fielders[play.by] : null;
-      if (f) { ball.x += (f.x - ball.x) * 0.3; ball.z += (f.z - ball.z) * 0.3; ball.y += ((play.dropped && t < play.throwAt - 0.45 ? 0.06 : 1.4) - ball.y) * 0.25; }
+      if (f) { const k = 1 - Math.exp(-20 * dt); ball.x += (f.x - ball.x) * k; ball.z += (f.z - ball.z) * k; ball.y += ((play.dropped && t < play.throwAt - 0.45 ? 0.06 : 1.4) - ball.y) * (1 - Math.exp(-16 * dt)); }
       play.fromX = ball.x; play.fromY = ball.y; play.fromZ = ball.z;
       return;
     }
@@ -363,36 +434,61 @@ export class Match {
     if (t < play.backAt) return;
     ball.live = false;
     const { runner } = this;
-    if (runner.on && runner.s < 0.96) { this.emit('runout', { end: play.to }); this.out('run out'); return; }
-    if (runner.on) this.home(); // just in
+    if (runner.on && (runner.back ? runner.s > 0.04 : runner.s < 0.96)) { this.emit('runout', { end: play.to }); this.out('run out'); return; }
+    if (runner.on && !runner.back) this.home(); // just in
     this.dead(this.runs ? 'runs' : 'dot');
   }
 
   // Running on the spot moves both batters. Once they have set off they keep going, so nobody is stranded.
-  // this.safe: there is time for a run, which the screen shows as RUN! or STAY. It needs more to spare at first, because people take a moment to react.
   running(dt, t) {
     const q = this.runner, { play } = this;
     q.rate += (q.want - q.rate) * (1 - Math.exp(-8 * dt));
-    this.safe = q.on || this.margin(t) > (this.safe ? 0.3 : 0.65);
+    this.ask(t);
     if (play.end !== 'field' && t > 1.2) { if (!q.on) return; } // no need to run for a four or a six
     if (q.wait > 0) { q.wait -= dt; return; }
     if (!q.on) {
+      // The first knee lift is enough when the screen says RUN!. Not the step that belongs to the stroke, which still counts as moving for 0.6 s
+      const early = this.safe && q.stir && q.rate < 0.28 && (q.stirAt > this.hitAt + 0.3 || t > 0.95);
       q.dare = this.safe || q.rate < 0.28 ? 0 : q.dare + dt;
-      if (q.rate < 0.28 || t < 0.25 || (play.catch && t > 0.8)) return;
+      if ((q.rate < 0.28 && !early) || t < 0.25 || (play.catch && t > 0.8)) return;
       if (this.level === LEVELS.easy && this.margin(t) < -0.35) { if (!q.told) { q.told = true; this.emit('stay'); } return; } // the partner shouts no
-      if (!this.safe && q.dare < 1.2) return; // nobody can stop the moment it says STAY, so only running on for a while counts as taking the risk
+      // Nobody can stop the moment it says STAY, so only running for a while counts as taking the risk. After a RUN! not even that: they are still doing what it said
+      if (!this.safe && (this.asked || q.dare < 1.2)) return;
       q.on = true;
+      q.sure = this.safe;
       q.told = false;
+      q.early = early;
+      q.since = 0;
       this.emit('off', { run: this.runs + 1 });
     }
+    q.since += dt;
     q.speed = Math.max(3, 2.4 + 4.9 * q.rate) * this.level.run;
+    if (q.early) { // at the pace that RUN! counts with, until the real pace is known
+      if (q.since < EARLY) q.speed = Math.max(q.speed, 6.4 * this.level.run);
+      else if (q.since > TURN) { q.early = false; if (q.rate < 0.28 && !q.stir) { q.back = true; this.emit('turn'); } } // it was only one knee: both go back, and there is time for that
+    }
+    if (q.back) { // the way back is as safe as the run was
+      q.s -= (6.4 * this.level.run * dt) / RUN;
+      if (q.s <= 0) { q.s = 0; q.on = q.back = false; q.wait = 0.22; }
+      return;
+    }
+    if (q.sure) q.speed = Math.max(q.speed, Math.min(9, ((1 - q.s) * RUN) / Math.max(0.1, play.backAt - t - 0.06))); // it said RUN!, so they get home, also when they set off late or jog slowly
     q.s += (q.speed * dt) / RUN;
     if (q.s >= 1) this.home();
   }
+  // this.safe: there is time for a run, which the screen shows as RUN! or STAY. It needs more to spare at first, because people take a moment to react,
+  // and it is never taken back before they could. Someone who is running already needs no such moment
+  ask(t) {
+    const q = this.runner, spare = this.margin(t);
+    if (q.back) this.safe = false;
+    else if (this.safe) this.safe = q.on || spare > 0.3 || t - this.asked < PROMISE;
+    else if (spare > (this.runs && q.rate > 0.28 ? 0.3 : SPARE)) { this.safe = true; this.asked = Math.max(t, 0.25); } // the words come a quarter of a second after the hit
+  }
   home() {
     const q = this.runner;
-    q.s = 0; q.way = 1 - q.way; q.on = false; q.wait = 0.22;
+    q.s = 0; q.way = 1 - q.way; q.on = q.early = this.safe = false; q.wait = 0.22;
     this.runs++;
+    this.ask(this.now - this.since); // another one?
     this.emit('run', { runs: this.runs });
   }
 
@@ -404,6 +500,12 @@ export class Match {
   out(how) { this.side.wickets++; this.wicket = how; this.dead('out', how); }
 
   dead(kind, how = '') {
+    if (this.nets) { // a practice ball: no ball, no run and no wicket
+      this.result = { kind: 'net', how, runs: 0 };
+      this.go('rest');
+      this.emit('net', { hit: this.tried, left: --this.nets });
+      return;
+    }
     const s = this.side, runs = kind === 'out' && how !== 'run out' ? 0 : this.runs;
     s.runs += runs;
     s.balls++;
@@ -420,8 +522,13 @@ export class Match {
 
   rest(t) {
     const { result, play, ball } = this;
-    if (play && play.end !== 'field' && ball.live) this.path.place(this.now - this.hitAt, ball);
-    if (t < ({ out: 3, six: 2.6, four: 2, runs: 1.5, dot: 1.1 }[result.kind])) return;
+    if (ball.live && (result.how === 'bowled' || (play && (play.end !== 'field' || result.kind === 'net')))) { // it flies or rolls on
+      const since = this.now - this.hitAt;
+      if (play && play.end === 'field' && since >= play.at) play.taken = true;
+      this.path.place(play && play.taken && play.end === 'field' ? play.at : since, ball);
+    }
+    if (t < REST[result.kind]) return;
+    if (result.kind === 'net') { if (!this.nets) this.emit('ready', this.side); this.toGuard(!this.nets); return; }
     const s = this.side, won = this.target !== null && s.runs >= this.target;
     if (!won && s.balls < BALLS_EACH && s.wickets < WICKETS) { if (s.balls % 6 === 0) this.emit('over', s); this.toGuard(); return; }
     if (this.mode === 'versus' && this.innings.length === 1) { this.target = s.runs + 1; this.go('change'); this.emit('change', s); return; }
@@ -430,6 +537,12 @@ export class Match {
   }
 
   // The second player is in place
-  second() { this.innings.push(newInnings(1, 'P2')); this.toGuard(true); }
+  second() {
+    this.innings.push(newInnings(1, 'P2'));
+    this.timing[1] = new Timing(this.timing[0].saved); // the camera is the same one
+    this.nets = this.practice;
+    this.toGuard(true);
+  }
 }
+const REST = { out: 3, six: 2.6, four: 2, runs: 1.5, dot: 1.1, net: 1.9 }; // seconds until the next ball
 const SPOT = { x: 0, y: 0, z: 0 };

@@ -94,8 +94,8 @@ void main() {
   float d = length(vAt), px = max(fwidth(d), .001), near = uAt.w, r = mix(1.5, .44, near);
   float turn = abs(fract(atan(vAt.y, vAt.x) / 1.5708 + .5) - .5);
   float ticks = clamp((.05 - turn * d * 1.57) / px + .5, 0., 1.) * clamp((.16 - abs(d - .62)) / px + .5, 0., 1.);
-  float inner = max(ring(d, .44, .055, px), ticks), outer = ring(d, r, mix(.03, .065, near), px);
-  float dark = max(max(ring(d, .44, .1, px), ring(d, r, .035 + mix(.03, .065, near), px)), clamp((.085 - turn * d * 1.57) / px + .5, 0., 1.) * clamp((.2 - abs(d - .62)) / px + .5, 0., 1.));
+  float inner = max(ring(d, .44, .035, px), ticks), outer = ring(d, r, mix(.022, .045, near), px);
+  float dark = max(max(ring(d, .44, .065, px), ring(d, r, .025 + mix(.022, .045, near), px)), clamp((.085 - turn * d * 1.57) / px + .5, 0., 1.) * clamp((.2 - abs(d - .62)) / px + .5, 0., 1.));
   float fill = clamp((.44 - d) / px + .5, 0., 1.) * (.22 + .3 * near);
   float bright = max(inner, outer), a = max(max(bright, dark * .62), fill);
   vec3 c = mix(uColor, vec3(1.), .25 * inner) * max(bright, fill / max(a, .001));
@@ -108,34 +108,37 @@ void main() {
 // The timing ring. The wide ring closes on the small one: that is the moment to swing. Then it pops.
 const bubbleShader = {
   vertexShader: `
-uniform vec4 uAt, uPop; uniform float uSize; varying vec2 vAt; varying float vPop;
+uniform vec4 uAt, uPop; uniform float uSize, uWide; varying vec2 vAt; varying float vPop;
 void main() {
   vPop = step(uPop.w, 1.) * position.z;
   // The first card is the ring, the second the pop, which may still run when the next ring starts
   vec4 mv = viewMatrix * vec4(position.z > .5 ? uPop.xyz : uAt.xyz, 1.);
   vAt = position.xy * 1.12;
   bool off = position.z > .5 ? uPop.w > 1. : uAt.w < 0.;
-  mv.xy += off ? vec2(0.) : vAt * uSize;
+  mv.xy += off ? vec2(0.) : vAt * (position.z > .5 ? uWide : uSize);
   gl_Position = projectionMatrix * mv;
 }`,
   fragmentShader: `
-uniform vec4 uAt, uPop; uniform vec3 uColor, uPopColor; varying vec2 vAt; varying float vPop;
+uniform vec4 uAt, uPop; uniform vec3 uColor, uPopColor; uniform float uLoud; varying vec2 vAt; varying float vPop;
 float ring(float d, float r, float w, float px) { return clamp((w - abs(d - r)) / px + .5, 0., 1.); }
 void main() {
   float d = length(vAt), px = max(fwidth(d), .001);
   if (vPop > .5) {
     float f = uPop.w, left = 1. - f, r = mix(.25, .8, 1. - left * left);
     float rays = pow(abs(cos(atan(vAt.y, vAt.x) * 4.)), 12.) * smoothstep(r * 1.25, r * .5, d) * smoothstep(.12, .3, d);
-    vec3 c = (mix(uPopColor, vec3(1.), .5) * ring(d, r, .07 * left + .004, px * 1.5) + (uPopColor + .4) * rays * .8 + vec3(1.) * smoothstep(.4 * left, 0., d) * left) * left;
-    gl_FragColor = vec4(c, 0.);
+    float core = smoothstep(.34 * left, 0., d) * left, bright = clamp(max(max(ring(d, r, .075 * left + .006, px * 1.5), rays * .75), core), 0., 1.) * min(1., left * 1.7);
+    gl_FragColor = vec4(mix(uPopColor, vec3(1.), max(core * .9, .5 - .5 * uLoud)), 1.);
+    #include <colorspace_fragment>
+    // The loud one covers what is behind it: added to the green court, gold would look green
+    gl_FragColor = vec4(gl_FragColor.rgb * bright * uLoud, bright * .9 * step(.9, uLoud));
     return;
   }
-  float near = uAt.w, r = mix(1., .25, near), w = mix(.034, .052, near);
-  float small = ring(d, .25, .026, px), wide = ring(d, r, w, px);
-  float dark = max(ring(d, .25, .05, px), ring(d, r, w + .024, px));
+  float near = uAt.w, r = mix(1., .25, near), w = mix(.026, .042, near);
+  float small = ring(d, .25, .02, px), wide = ring(d, r, w, px);
+  float dark = max(ring(d, .25, .038, px), ring(d, r, w + .018, px));
   float fill = clamp((r - d) / px + .5, 0., 1.) * (.05 + .16 * near * near);
-  // It turns from the player's colour to bright yellow just before the moment
-  vec3 hue = mix(uColor, vec3(1., .92, .16), smoothstep(.62, .9, near));
+  // It turns from a pale tint of the player's colour to amber just before the moment
+  vec3 hue = mix(mix(uColor, vec3(1.), .55), vec3(1., .66, .1), smoothstep(.74, .88, near));
   float bright = max(small, wide), a = max(max(bright, dark * .55), fill);
   vec3 c = mix(hue * 1.15, vec3(1.), small * (1. - wide)) * max(bright, fill / max(a, .001));
   gl_FragColor = vec4(c, 1.);
@@ -447,7 +450,7 @@ export class Effects {
     g.setAttribute('position', new BufferAttribute(new Float32Array(corners), 3));
     g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
     // Drawn over the players: seeing it matters more than being hidden by a back
-    this.bubbleMesh = this.add(g, this.make(bubbleShader, { uAt: { value: this.bubbleAt }, uSize: { value: ring }, uPop: { value: this.popAt }, uColor: { value: this.bubbleColor }, uPopColor: { value: this.popColor } }, { ...mark, depthTest: false }), 10, true);
+    this.bubbleMesh = this.add(g, this.make(bubbleShader, { uAt: { value: this.bubbleAt }, uSize: { value: ring }, uPop: { value: this.popAt }, uColor: { value: this.bubbleColor }, uPopColor: { value: this.popColor }, uLoud: { value: 1 }, uWide: { value: ring } }, { ...mark, depthTest: false }), 10, true);
   }
 
   target(x, z, hex, progress) {
@@ -456,6 +459,18 @@ export class Effects {
     color.set(hex);
     this.targetColor.set(color.r, color.g, color.b);
     this.targetAt.set(x, 0.02, z, Math.min(1, Math.max(0, progress)));
+  }
+
+  loud(bright, wide) { const u = this.bubbleMesh.material.uniforms; u.uLoud.value = bright; u.uWide.value = wide; }
+
+  // A coloured burst where the racket or the bat meets it: the colour says how good the hit was
+  pop(x, y, z, hex, size = 1) {
+    color.set(hex);
+    const { r, g, b } = color;
+    this.popAt.set(x, y, z, 0);
+    this.popColor.set(r, g, b);
+    this.loud(1, 0.9 * size);
+    this.bit(4, x, y, z, 0, 0, 0, 0.3, r * 0.7, g * 0.7, b * 0.7, 1.1 * size, 0.6 * size, 0, 0);
   }
 
   bubble(x, y, z, hex, progress) {
@@ -467,6 +482,7 @@ export class Effects {
     if (before >= 0) {
       pop.set(x, y, z, 0);
       this.popColor.copy(this.bubbleColor);
+      this.loud(0.3, this.bubbleMesh.material.uniforms.uSize.value); // only "now". The bright one is for the hit
     }
     at.w = -1;
   }

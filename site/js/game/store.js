@@ -4,22 +4,26 @@ const FIRST = {
   settings: {
     sport: 'badminton', mode: 'solo', levels: ['easy', 'easy'], hands: ['right', 'right'], minutes: 10, warm: 'on', cool: 'on',
     music: 'on', voice: 'on', graphics: 'auto', skeleton: 'off', perf: 'off',
+    source: '', sharp: 'off', // source: where the picture came from last time, 'link' or 'camera'. sharp: a short, fixed exposure, only when somebody wants it
   },
-  best: {}, days: [], seen: [], minutes: 0, kcal: 0, // seen: the sports that have been explained
+  // taught: the sports whose lesson or card has been shown, and 'nets' once the practice balls before a cricket match have been played.
+  // For mouse and keys it's 'badminton keys' and so on: whoever tried the game with a mouse hasn't been shown how to swing.
+  // lags: how late swings are, for each kind of camera, see timing.js
+  best: {}, days: [], taught: [], lags: {}, minutes: 0, kcal: 0,
 };
 const today = () => { const d = new Date(); return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000); }; // a number that goes up by one each day
 
 function read() {
   let old = {};
   try { old = JSON.parse(localStorage.getItem(NAME)) || {}; } catch { /* first visit, or a private window */ }
-  return { ...FIRST, ...old, settings: { ...FIRST.settings, ...old.settings }, best: { ...old.best }, days: Array.isArray(old.days) ? old.days : [], seen: Array.isArray(old.seen) ? old.seen : [] };
+  return { ...FIRST, ...old, settings: { ...FIRST.settings, ...old.settings }, best: { ...old.best }, days: Array.isArray(old.days) ? old.days : [], taught: Array.isArray(old.taught) ? old.taught : [], lags: { ...old.lags } };
 }
 
 export const store = {
   ...read(),
   save() {
-    const { settings, best, days, seen, minutes, kcal } = this;
-    try { localStorage.setItem(NAME, JSON.stringify({ settings, best, days, seen, minutes, kcal })); } catch { /* private window: play on without */ }
+    const { settings, best, days, taught, lags, minutes, kcal } = this;
+    try { localStorage.setItem(NAME, JSON.stringify({ settings, best, days, taught, lags, minutes, kcal })); } catch { /* private window: play on without */ }
   },
   // True when this beats the old record. The very first game sets records without calling them new bests.
   record(name, value) {

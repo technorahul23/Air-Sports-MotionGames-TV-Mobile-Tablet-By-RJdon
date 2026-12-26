@@ -66,7 +66,7 @@ function behind(p, eye, o) {
 // ---------- The camera and the tracker ----------
 // The real tracker shakes a little, wanders slowly, lags on fast hands or loses them for a moment, guesses where hidden points are,
 // sometimes takes one arm for the other, and once in a while puts a wrist in a wild place for one picture.
-class Tracker {
+export class Tracker {
   constructor(rnd, tall) {
     Object.assign(this, { rnd, k: tall / 1.75, high: 1 + 0.6 * rnd(), far: 2 + 1.5 * rnd(), zoom: 0.95 + 0.25 * rnd() });
     this.tip = Math.atan2(this.high - 0.95 * this.k, this.far); // it looks at the player's middle
@@ -295,7 +295,7 @@ function main() {
       const ok = starts.length === 1 && inside(start, real);
       const dir = ok && shot.dir * (who.hand === 'left' ? -1 : 1), turned = ok && STROKES[name].dir && dir * STROKES[name].dir < 0.3;
       if (list && (!ok || turned)) console.log(`     ${name}, ${fps} pictures a second, ${who.view} (${who.turn}), ${who.hand}-handed, ${who.tall.toFixed(2)} m: ${turned ? `dir ${dir.toFixed(2)}` : starts.map((e) => `${Math.round(e.seen - real.middle)} ms`).join(' and ') || 'nothing'}`);
-      rows.push({ name, i, fps, ...who, ok, early: starts.some((e) => e.seen <= real.begin), dir, lift: shot?.lift, power: shot?.power, delay: ok && start.seen - real.fast, start: ok && start.at - real.middle, at: ok && shot.at - real.middle, wait: ok && shot.seen - start.seen });
+      rows.push({ name, i, fps, ...who, ok, early: starts.some((e) => e.seen <= real.begin), dir, lift: shot?.lift, power: shot?.power, delay: ok && start.seen - real.fast, start: ok && start.at - real.middle, flat: ok && start.flat, at: ok && shot.at - real.middle, wait: ok && shot.seen - start.seen });
     }
   }
   const quick = rows.filter((r) => r.fps >= 12), good = quick.filter((r) => r.ok), of = (name) => good.filter((r) => r.name === name);
@@ -309,6 +309,11 @@ function main() {
   console.log(`     at 10 pictures a second the direction is right for ${percent(share(slow, (r) => r.dir * STROKES[r.name].dir > 0.3))} of the pulls and cuts. This is only shown`);
   const dir = (name) => of(name).map((r) => r.dir), mid = (name, what) => middle(of(name).map((r) => r[what]));
   rule('straight drives go straight', Math.abs(middle(dir('straight drive'))) < 0.2 && share(dir('straight drive'), (d) => Math.abs(d) < 0.45) >= 0.9, `dir ${spread(dir('straight drive'), 2)}, on drives ${middle(dir('on drive')).toFixed(2)}, off drives ${middle(dir('off drive')).toFixed(2)}, pulls ${middle(dir('pull')).toFixed(2)}, cuts ${middle(dir('cut')).toFixed(2)}`);
+  // What is known at the start already, so that the batter on screen can begin with the right stroke
+  for (const fps of [20, 30]) {
+    const flat = (name) => share(good.filter((r) => r.fps === fps && r.name === name), (r) => r.flat), yes = ['pull', 'cut'], no = ['straight drive', 'on drive', 'gentle push'];
+    rule(`flat or straight, at the start, at ${fps} pictures a second`, yes.every((n) => flat(n) >= 0.8) && no.every((n) => flat(n) <= 0.2), `read as flat: ${[...yes, 'sweep', 'baseball swing', ...no, 'off drive', 'lofted slog'].map((n) => `${n} ${percent(flat(n))}`).join(', ')}`);
+  }
   const say = (what, all) => all.map((name) => `${name} ${mid(name, what).toFixed(2)}`).join(', ');
   rule('lift', mid('lofted slog', 'lift') > 0.5 && mid('gentle push', 'lift') < -0.2 && mid('straight drive', 'lift') > 0, say('lift', ['lofted slog', 'baseball swing', 'straight drive', 'pull', 'cut', 'sweep', 'gentle push']));
   rule('power', mid('gentle push', 'power') < 0.35 && mid('straight drive', 'power') > 0.45 && mid('straight drive', 'power') < 0.8 && mid('lofted slog', 'power') > 0.8, say('power', ['gentle push', 'straight drive', 'sweep', 'cut', 'pull', 'lofted slog', 'baseball swing']));

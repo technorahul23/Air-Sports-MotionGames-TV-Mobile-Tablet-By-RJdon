@@ -7,7 +7,7 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, HemisphereLight, DirectionalLight, AdditiveBlending, DynamicDrawUsage, DoubleSide,
 } from '../lib/three/three.module.js';
 
-const BLUE = 0x2aa8ff, ORANGE = 0xff8a1f;
+const BLUE = 0x2b5b9b, ORANGE = 0xbd5a3a;
 
 // Joins shapes into one, so they cost one draw call. Each part is [geometry, colour, x, y, z, rx, ry, rz].
 function join(parts) {
@@ -61,14 +61,16 @@ const glowTexture = () => paint(128, 128, (g) => {
 // Court with its lines and pools of light painted in. 1 metre = 56 pixels, covering 10 x 18 m.
 const courtTexture = () => paint(560, 1008, (g, w, h) => {
   const s = 56, cx = w / 2, cy = h / 2;
-  g.fillStyle = '#4a2a9c';
+  g.fillStyle = '#2c3742'; // the colours of the badminton hall in arena.js
   g.fillRect(0, 0, w, h);
-  g.fillStyle = '#0c9a72';
+  g.fillStyle = '#205f49';
+  g.fillRect(cx - 4.1 * s, cy - 7.7 * s, 8.2 * s, 15.4 * s);
+  g.fillStyle = '#2b8464';
   g.fillRect(cx - 3.05 * s, cy - 6.7 * s, 6.1 * s, 13.4 * s);
   for (const y of [-4, 4]) {
     const r = g.createRadialGradient(cx, cy + y * s, 0, cx, cy + y * s, 5 * s);
-    r.addColorStop(0, 'rgba(200,255,225,.38)');
-    r.addColorStop(1, 'rgba(0,0,40,.28)');
+    r.addColorStop(0, 'rgba(255,253,244,.2)');
+    r.addColorStop(1, 'rgba(6,10,14,.24)');
     g.fillStyle = r;
     g.fillRect(0, y < 0 ? 0 : cy, w, cy);
   }
@@ -88,22 +90,22 @@ const courtTexture = () => paint(560, 1008, (g, w, h) => {
 
 const skyTexture = () => paint(16, 256, (g, w, h) => {
   const r = g.createLinearGradient(0, 0, 0, h);
-  r.addColorStop(0, '#050822');
-  r.addColorStop(0.55, '#1b1f6b');
-  r.addColorStop(1, '#5a2fa8');
+  r.addColorStop(0, '#05080c');
+  r.addColorStop(0.55, '#0d131a');
+  r.addColorStop(1, '#1a232d');
   g.fillStyle = r;
   g.fillRect(0, 0, w, h);
 });
 
 const boardTexture = () => paint(512, 64, (g, w, h) => {
-  g.fillStyle = '#0b1140';
+  g.fillStyle = '#14233c';
   g.fillRect(0, 0, w, h);
   g.font = '900 40px system-ui, sans-serif';
   g.textBaseline = 'middle';
-  g.fillStyle = '#2aa8ff';
+  g.fillStyle = '#eef2f6';
   g.fillText('AIR SPORTS', 14, 34);
-  g.fillStyle = '#ff8a1f';
-  g.fillText('TV NIGHT', 290, 34);
+  g.fillStyle = '#e8b931';
+  g.fillText('SPEED TEST', 282, 34, 212);
 });
 
 const netTexture = () => {
@@ -122,9 +124,9 @@ export function createScene(canvas, { w, h, smooth, lite }) {
   renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
   const scene = new Scene();
-  scene.background = new Color(0x070b22);
+  scene.background = new Color(0x05080c);
   const camera = new PerspectiveCamera(42, w / h, 0.1, 80);
-  scene.add(new HemisphereLight(0xcfe0ff, 0x3a2a70, 2.2));
+  scene.add(new HemisphereLight(0xf2f5f8, 0x39424b, 1.8));
   const sun = new DirectionalLight(0xffffff, 2.4);
   sun.position.set(4, 10, 6);
   scene.add(sun);
@@ -142,13 +144,13 @@ export function createScene(canvas, { w, h, smooth, lite }) {
 
   // Arena
   add(new CylinderGeometry(34, 34, 30, 32, 1, true), basic({ map: skyTexture(), side: DoubleSide })).position.y = 10;
-  flat(new PlaneGeometry(64, 64), basic({ color: 0x120d3a }), -0.02);
+  flat(new PlaneGeometry(64, 64), basic({ color: 0x141b22 }), -0.02);
   flat(new PlaneGeometry(10, 18), basic({ map: courtTexture() }), 0);
 
   const steps = [], seats = [[], [], [], [], [], []];
   const rows = lite ? 7 : 9;
   for (let r = 0; r < rows; r++) {
-    const y = 0.9 + r * 0.62, shade = r % 2 ? 0x2a1f73 : 0x221a60;
+    const y = 0.9 + r * 0.62, shade = r % 2 ? 0x1b232c : 0x151c24;
     steps.push([new BoxGeometry(30, 0.62, 1), shade, 0, y - 0.31, -12 - r]);
     for (const side of [-1, 1]) steps.push([new BoxGeometry(1, 0.62, 24), shade, side * (8.4 + r), y - 0.31, 0]);
     for (let i = 0; i < 60; i++) {
@@ -161,8 +163,8 @@ export function createScene(canvas, { w, h, smooth, lite }) {
   }
   add(join(steps), basic({ vertexColors: true }));
 
-  const fan = () => join([[new CylinderGeometry(0.13, 0.2, 0.55, 6, 1, true), 0xb8b8c8, 0, 0.27, 0], [new IcosahedronGeometry(0.13, 0), 0xffffff, 0, 0.68, 0]]);
-  const shirts = [0x2aa8ff, 0xff8a1f, 0xf4f4ff, 0xff4f7b, 0x7d6bff, 0x2fd8a0, 0x34306e, 0x4b4590];
+  const fan = () => join([[new CylinderGeometry(0.13, 0.2, 0.55, 6, 1, true), 0xffffff, 0, 0.27, 0], [new IcosahedronGeometry(0.1, 0), 0x9a8478, 0, 0.65, 0]]);
+  const shirts = [0x2b3f58, 0x5a3a30, 0x6a7078, 0x3a4149, 0x4a4238, 0x2f463c, 0x23292f, 0x343b44]; // a dark, calm crowd, so that the court stands out
   const m = new Matrix4(), tint = new Color();
   const crowd = seats.map((list, section) => {
     const count = lite ? Math.floor(list.length / 2) : list.length;
@@ -171,7 +173,7 @@ export function createScene(canvas, { w, h, smooth, lite }) {
       const [x, y, z, turn] = list[lite ? i * 2 : i];
       m.makeRotationY(turn).setPosition(x, y, z);
       mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, tint.set(shirts[(i * 5 + section * 3 + (i >> 3)) % shirts.length]).multiplyScalar(0.55 + 0.45 * ((i * 37) % 10) / 10));
+      mesh.setColorAt(i, tint.set(shirts[(i * 5 + section * 3 + (i >> 3)) % shirts.length]).multiplyScalar(0.42 + 0.36 * ((i * 37) % 10) / 10));
     }
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -181,7 +183,7 @@ export function createScene(canvas, { w, h, smooth, lite }) {
   const boards = boardTexture();
   boards.wrapS = RepeatWrapping;
   boards.repeat.set(5, 1);
-  add(join([[new BoxGeometry(16, 0.9, 0.2), 0x1a1450, 0, 0.45, -10.6]]), basic({ vertexColors: true }));
+  add(join([[new BoxGeometry(16, 0.9, 0.2), 0x10161d, 0, 0.45, -10.6]]), basic({ vertexColors: true }));
   add(new PlaneGeometry(16, 0.8), basic({ map: boards })).position.set(0, 0.45, -10.48);
 
   const net = add(new PlaneGeometry(6.1, 0.76), basic({ map: netTexture(), transparent: true, side: DoubleSide, forceSinglePass: true, depthWrite: false }));
@@ -194,7 +196,7 @@ export function createScene(canvas, { w, h, smooth, lite }) {
 
   const towers = [], lampAt = [[-9, -9], [9, -9], [-5, -10.5], [5, -10.5]];
   for (const [x, z] of lampAt) {
-    towers.push([new CylinderGeometry(0.1, 0.14, 9, 8), 0x3b3a78, x, 4.5, z], [new BoxGeometry(1.8, 0.7, 0.25), 0xf6fbff, x, 9, z, 0.4]);
+    towers.push([new CylinderGeometry(0.1, 0.14, 9, 8), 0x2a323b, x, 4.5, z], [new BoxGeometry(1.8, 0.7, 0.25), 0xf6fbff, x, 9, z, 0.4]);
   }
   add(join(towers), basic({ vertexColors: true }));
   const lamps = [];
@@ -203,14 +205,14 @@ export function createScene(canvas, { w, h, smooth, lite }) {
     lamp.position.set(x, 9, z + 0.4);
     lamps.push(lamp);
     if (lite) continue;
-    const beam = add(new ConeGeometry(3.4, 11, 20, 1, true), light({ color: 0x4a6cff, opacity: 0.07 }));
+    const beam = add(new ConeGeometry(3.4, 11, 20, 1, true), light({ color: 0x9fb4c8, opacity: 0.035 }));
     beam.position.set(x * 0.62, 4.6, z * 0.6);
     beam.rotation.set(-0.5, 0, x > 0 ? -0.45 : 0.45);
   }
 
   // Four players: body, head, two legs, free arm, racket arm, racket glow, floor shadow
   const cloth = new MeshLambertMaterial({ vertexColors: true });
-  const skins = [0xf0b48a, 0x9a5b38, 0xc98a5e, 0x6f4028], hairs = [0x2a1a14, 0x120c0a, 0x5a3418, 0x17100e];
+  const skins = [0xcf9f84, 0x6d4c3a, 0xb88a6c, 0x8a614a], hairs = [0x2a1a14, 0x120c0a, 0x5a3418, 0x17100e];
   const players = [[-1.4, 3.3, BLUE], [1.5, 4.6, BLUE], [-1.3, -4.4, ORANGE], [1.5, -3.1, ORANGE]].map(([x, z, team], i) => {
     const root = new Group();
     root.position.set(x, 0, z);
@@ -218,14 +220,16 @@ export function createScene(canvas, { w, h, smooth, lite }) {
     scene.add(root);
     const skin = skins[i], limb = (r, l) => new CapsuleGeometry(r, l, 3, 12);
     const part = (parts, px, py) => { const p = add(join(parts), cloth, root); p.position.set(px, py, 0); return p; };
-    const body = part([[limb(0.2, 0.34), team, 0, 0.3, 0], [limb(0.19, 0.1), 0x16204f, 0, 0.02, 0], [new TorusGeometry(0.2, 0.02, 6, 20), 0xffffff, 0, 0.2, 0, 1.57]], 0, 0.92);
-    part([[new SphereGeometry(0.145, 18, 14), skin], [new SphereGeometry(0.155, 18, 8, 0, 6.3, 0, 1.45), hairs[i], 0, 0.02, -0.02], [new TorusGeometry(0.15, 0.018, 6, 20), team, 0, 0.05, 0, 1.4]], 0, 1.66);
-    const leg = () => [[limb(0.085, 0.34), 0x16204f, 0, -0.2, 0], [limb(0.07, 0.36), skin, 0, -0.56, 0], [limb(0.075, 0.12), 0xffffff, 0, -0.82, 0.05, 1.57]];
+    const round = (r, l, wide) => new CapsuleGeometry(r, l, 3, 14).scale(wide, 1, 0.72); // a chest is flatter than it is wide
+    const body = part([[round(0.17, 0.32, 1.12), team, 0, 0.3, 0], [round(0.155, 0.08, 1.04), 0x1b1d24, 0, 0.0, 0], [limb(0.055, 0.1), skin, 0, 0.57, 0]], 0, 0.92);
+    // Grown-ups, 7.5 heads tall, like the ones in the game
+    part([[new SphereGeometry(0.1, 18, 14).scale(0.8, 1.2, 0.95), skin], [new SphereGeometry(0.106, 18, 8, 0, 6.3, 0, 1.35).scale(0.84, 1.2, 1), hairs[i], 0, 0.008, -0.012]], 0, 1.66);
+    const leg = () => [[limb(0.08, 0.34), 0x1b1d24, 0, -0.2, 0], [limb(0.052, 0.36), skin, 0, -0.56, 0], [limb(0.048, 0.14), 0xdfe4e8, 0, -0.83, 0.05, 1.57]];
     const legs = [part(leg(), -0.11, 0.9), part(leg(), 0.11, 0.9)];
-    const arm = () => [[limb(0.065, 0.2), team, 0, -0.1, 0], [limb(0.055, 0.36), skin, 0, -0.36, 0]];
-    const free = part(arm(), 0.27, 1.38);
-    const racket = part([...arm(), [new CylinderGeometry(0.014, 0.018, 0.4, 8), 0xffffff, 0, -0.78, 0], [new TorusGeometry(0.13, 0.014, 6, 24), team, 0, -1.1, 0]], -0.27, 1.38);
-    const shine = add(new PlaneGeometry(0.75, 0.75), light({ map: glow, color: team, opacity: 0.85, side: DoubleSide, forceSinglePass: true }), racket);
+    const arm = () => [[limb(0.058, 0.18), team, 0, -0.08, 0], [limb(0.04, 0.38), skin, 0, -0.36, 0]];
+    const free = part(arm(), 0.22, 1.36);
+    const racket = part([...arm(), [new CylinderGeometry(0.014, 0.018, 0.4, 8), 0xffffff, 0, -0.78, 0], [new TorusGeometry(0.13, 0.014, 6, 24), team, 0, -1.1, 0]], -0.22, 1.36);
+    const shine = add(new PlaneGeometry(0.75, 0.75), light({ map: glow, color: team, opacity: 0.25, side: DoubleSide, forceSinglePass: true }), racket);
     shine.position.y = -1.1;
     const shadow = add(new PlaneGeometry(1.1, 1.1), basic({ map: glow, color: 0x000018, transparent: true, opacity: 0.55, depthWrite: false }), root);
     shadow.rotation.x = -Math.PI / 2;

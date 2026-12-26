@@ -115,7 +115,7 @@ Cricket reuses the tracking, connection, sound and menus. Split those out when c
 
 ## Look, animation and sound
 
-Make visuals look better than a typical web demo: a bright, stylised night match on TV, with a packed arena, floodlights, saturated court, clean characters with strong silhouettes, and glowing blue and orange rackets. No plain boxes, stick figures or default materials in the finished game.
+Make it look like a real TV sports broadcast, not a toy (changed on 2026-12-25 after my first test on the TV): a brightly lit court or pitch in a dark, packed hall or stadium, floodlights, natural skin and grass, and calm team colours. People are grown-ups with natural proportions, 7.5 heads tall, with plain faces, folds in their shirts, helmets and long trousers in cricket, and white or dark rackets that don't glow. No purple, no neon, no coloured outlines, no crowd stickers with big heads. Everything is made in code, no downloaded models or pictures. No plain boxes, stick figures or default materials in the finished game.
 
 - My player's arm follows my real shoulder, elbow and wrist. At contact, blend quickly into a clean, hand-made swing, so every hit looks good even when tracking is noisy. Animate the legs from my body movement.
 - Give hits weight: wind-up, follow-through, a 50–70 ms freeze on contact, shuttle trail, impact spark, small camera push on a smash. Add slow motion on match point, crowd reactions and a replay of the best rally.

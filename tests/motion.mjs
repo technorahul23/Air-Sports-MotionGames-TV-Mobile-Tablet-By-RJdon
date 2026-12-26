@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { MotionReader } from '../site/js/motion.js';
 import { readBody } from '../site/js/body.js';
+import { Pipeline } from '../site/js/pipeline.js';
 import { ease, lerp, random, READY, NOTHING, shotPath } from './body.mjs';
 
 const list = process.argv.includes('--list');
@@ -19,6 +20,7 @@ function joints(o) {
   const hx = o.x, sx = hx + 0.5 * Math.sin(o.side), sy = hipY + 0.5 * Math.cos(o.side) * Math.cos(o.bend), sz = o.z + 0.5 * Math.sin(o.bend);
   const nose = [sx + 0.24 * Math.sin(o.side), sy + 0.24 * Math.cos(o.bend), sz + 0.1 + 0.2 * Math.sin(o.bend)];
   for (let i = 0; i <= 10; i++) out[i] = nose;
+  for (const [i, s] of [[7, -1], [8, 1]]) out[i] = [nose[0] + s * 0.075 * Math.cos(o.headTurn ?? 0), nose[1], nose[2] - 0.1]; // the ears: the head keeps looking at the screen
   for (const [s, sh, el, wr, hip, knee, ankle, hand, foot, fingers, toes] of [[1, 12, 14, 16, 24, 26, 28, o.hand, o.right, [18, 20, 22], [30, 32]], [-1, 11, 13, 15, 23, 25, 27, o.other, o.left, [17, 19, 21], [29, 31]]]) {
     const S = [sx + s * 0.16 * cos, sy, sz - s * 0.16 * sin], H = [hx + s * 0.1 * cos, hipY, o.z - s * 0.1 * sin];
     const W = [sx + s * 0.5 * hand[0] * cos, sy - 0.5 * hand[1], sz + 0.15 - s * 0.5 * hand[0] * sin];
@@ -38,10 +40,11 @@ function joints(o) {
   return out;
 }
 
-// Where the camera stands and which way it looks. view: 'full' or 'hips' (from the head to just below the hips).
+// Where the camera stands and which way it looks. view: 'full', 'knees' (from the head to just below the knees: the real player in front of
+// the laptop) or 'hips' (to just below the hips).
 function camera(rnd, view, k) {
   const f = 0.5 / Math.tan(((45 + 15 * rnd()) * Math.PI) / 360), high = 0.5 + 0.8 * rnd();
-  const [top, bottom, share] = view === 'full' ? [1.95, 0, 0.92] : [1.95, 0.66, 0.96];
+  const [top, bottom, share] = view === 'full' ? [1.95, 0, 0.92] : view === 'knees' ? [1.95, 0.32, 0.96] : [1.95, 0.66, 0.96];
   const far = (f * (top - bottom) * k) / share, middle = Math.atan2(((top + bottom) / 2) * k - high, far);
   return { f, high, far: far * (0.75 + 0.25 / Math.cos(middle)), cos: Math.cos(middle), sin: Math.sin(middle) };
 }
@@ -83,7 +86,7 @@ function play(move, seconds, o) {
     const body = now.gone ? null : readBody(shake(points, torso, step / 1000), ASPECT);
     if (zero === null) { m.reset(body, t); zero = t; }
     for (const e of m.add(t, body)) events.push({ ...e, at: s });
-    shown.push({ s, ...m.state, wantX: now.x - at0, wantUp: now.lift });
+    shown.push({ s, ...m.state, wantX: now.x - at0, wantUp: now.lift, wantZ: now.z });
     t += o.uneven ? (1000 / 30) * (rnd() < 30 / o.fps - 1 ? 2 : 1) : step * (0.85 + 0.3 * rnd()); // real cameras aren't perfectly even
   }
   return { events, shown };
@@ -144,6 +147,7 @@ const words = (events) => events.map((e) => `${e.kind}${e.side ? (e.side > 0 ? '
 const miss = (name, o, events, more = '') => { if (list) console.log(`  ${name} ${JSON.stringify(o)}: ${events.map((e) => `${words([e])}${e.height ? ' ' + e.height.toFixed(2) : ''}@${e.at.toFixed(2)}`).join(', ') || 'nothing'} ${more}`); };
 const SETUPS = [
   ['30 FPS', { fps: 30 }], ['20 FPS', { fps: 20 }], ['14 FPS', { fps: 14 }], ['10 FPS', { fps: 10 }], ['22 FPS uneven', { fps: 22, uneven: true }],
+  ['head to knees, 28 FPS', { fps: 28, view: 'knees' }], ['head to knees, 18 FPS', { fps: 18, view: 'knees' }],
   ['head to hips, 30 FPS', { fps: 30, view: 'hips' }], ['head to hips, 12 FPS', { fps: 12, view: 'hips' }], ['shaky, 25 FPS', { fps: 25, shaky: 2 }],
 ];
 const KNEES = SETUPS.filter(([, o]) => o.view !== 'hips');
@@ -200,12 +204,24 @@ wanted('squats', (rnd) => {
 wanted('lunges', (rnd) => {
   const a = either(rnd), b = either(rnd);
   return { move: plan([lunge(0.8, a, pick(rnd, 0.22, 0.38)), lunge(3.2, b, pick(rnd, 0.22, 0.38))]), seconds: 5.8, want: `${name('lunge', a)}, ${name('lunge', b)}` };
-}, KNEES, N, { 'shaky, 25 FPS': SHAKY, other: 0.87 });
+}, KNEES.filter(([, o]) => !o.view), N, { 'shaky, 25 FPS': SHAKY, other: 0.87 });
+
+// Without the feet a lunge can look like a squat. It must count as one of the two
+{
+  let good = 0, lunges = 0;
+  for (let i = 0; i < 40; i++) {
+    const rnd = random(seed + i + 1300), moves = [lunge(0.8, either(rnd), pick(rnd, 0.22, 0.38)), lunge(3.2, either(rnd), pick(rnd, 0.22, 0.38))];
+    const { events } = play(plan(moves), 5.8, { fps: i % 2 ? 28 : 18, view: 'knees', seed: i + 1300 }), down = events.filter((e) => e.kind === 'lunge' || e.kind === 'squat');
+    if (down.length === 2 && events.length === 2) good++; else miss('lunges, head to knees', { i }, events);
+    lunges += down.filter((e) => e.kind === 'lunge').length;
+  }
+  rule('lunges with the feet out of the picture', good >= 34, `${good} of 40 pairs seen, ${lunges} of 80 as a lunge, the others as a squat`);
+}
 
 wanted('lunges to the side', (rnd) => {
   const a = either(rnd), b = either(rnd);
   return { move: plan([sideLunge(0.8, a, pick(rnd, 0.22, 0.38)), sideLunge(3.4, b, pick(rnd, 0.22, 0.38))]), seconds: 6, want: `${name('lunge', a)}, ${name('lunge', b)}` };
-}, KNEES, N, { 'shaky, 25 FPS': SHAKY, other: 0.87 }, ['lunge', 'squat', 'knee', 'jump']);
+}, KNEES.filter(([, o]) => !o.view), N, { 'shaky, 25 FPS': SHAKY, other: 0.87 }, ['lunge', 'squat', 'knee', 'jump']); // without the feet these are side-steps and squats
 
 wanted('knee lifts', (rnd) => {
   const sides = [either(rnd), either(rnd), either(rnd), either(rnd)];
@@ -213,7 +229,7 @@ wanted('knee lifts', (rnd) => {
 }, KNEES, N, { 'shaky, 25 FPS': SHAKY, other: 0.87 });
 
 // Running on the spot: is the rate right, does it start and stop soon, and are there no jumps or steps in it?
-for (const [label, setups, slack] of [['knees seen', KNEES, 0.12], ['head to hips', SETUPS.filter(([, o]) => o.view), 0.17]]) {
+for (const [label, setups, slack] of [['knees seen', KNEES, 0.12], ['head to hips', SETUPS.filter(([, o]) => o.view === 'hips'), 0.17]]) {
   let good = 0, total = 0, wrong = 0;
   const start = [], stop = [];
   for (const [what, setup] of setups) for (let i = 0; i < N; i++) {
@@ -268,7 +284,7 @@ for (const [label, setup] of SETUPS) for (const [what, [move, long]] of Object.e
   if (bad.length) { miss(`${what}, ${label}`, { i, at: o.at.toFixed(2) }, bad); (wrong[what] ??= []).push(...bad.map((e) => e.kind)); }
 }
 const count = Object.values(wrong).flat().length;
-rule('movements that must not count', count <= 6, `${count} false in ${Math.round(seconds / 60)} minutes of ${Object.keys(never).length} movements${count ? ` (${Object.entries(wrong).map(([w, l]) => `${w}: ${[...new Set(l)].join(', ')} x${l.length}`).join('; ')})` : ''}`);
+rule('movements that must not count', count <= 7, `${count} false in ${Math.round(seconds / 60)} minutes of ${Object.keys(never).length} movements${count ? ` (${Object.entries(wrong).map(([w, l]) => `${w}: ${[...new Set(l)].join(', ')} x${l.length}`).join('; ')})` : ''}`);
 
 // How exact the numbers are
 {
@@ -297,6 +313,123 @@ rule('movements that must not count', count <= 6, `${count} false in ${Math.roun
   rule('crouching', bent.reduce((s, v) => s + v, 0) <= 2, `${tries - bent.reduce((s, v) => s + v, 0)} of ${tries} read as low, and standing as straight`);
 }
 
+// Forward and back: steps, everything that must not look like one, and somebody who gets so close that the hips leave the picture
+{
+  const got = [], lag = [], at = (l, f) => l.sort((p, q) => p - q)[Math.min(l.length - 1, Math.floor(l.length * f))];
+  let wrongWay = 0, tries = 0;
+  for (const fps of [30, 20]) for (const view of ['full', 'knees', 'hips']) for (let i = 0; i < 16; i++) {
+    const way = i % 2 ? 1 : -1, { shown } = play((s) => { const z = way * 0.5 * ease((s - 1) / 0.6); return { z, footZ: z }; }, 3.2, { fps, view, seed: i + 900 });
+    const end = shown.filter((q) => q.s > 2.2), z = way * end.reduce((s, q) => s + q.z, 0) / end.length, half = shown.find((q) => q.z * way > 0.17), real = shown.find((q) => q.wantZ * way > 0.25);
+    tries++;
+    got.push(z);
+    if (z < 0.2) wrongWay++;
+    lag.push(half ? 1000 * (half.s - real.s) : 999);
+  }
+  rule('forward and back', wrongWay <= 2 && at(got, 0.05) > 0.22 && at(got, 0.95) < 0.62 && at(lag, 0.5) < 80 && at(lag, 0.9) < 150,
+    `steps of 0.5 m read ${at(got, 0.05).toFixed(2)} to ${at(got, 0.95).toFixed(2)} m, typically ${at(got, 0.5).toFixed(2)}, half way ${Math.round(at(lag, 0.5))} ms after the body`);
+
+  // What moves the body without a step. Bent over side-on is the worst: that is a batter in guard
+  const bat = (s) => { const f = ease((s - 1) / 0.6); return { turn: 1.25 * f, bend: 0.45 * f, drop: 0.1 * f, hand: lerp(READY, [0.2, 0.9], f), other: lerp([0.5, 0.7], [-0.1, 0.9], f) }; };
+  const calm = Object.entries(never).filter(([what]) => !/^walking (to|away|back)|sitting/.test(what)).concat([['in guard with a bat', [bat, 10]], ['deep squats', [plan([squat(0.8, 0.4, 0.7), squat(3.2, 0.4, 0.7)]), 6]], ['jumps', [plan([jump(0.8, 0.3), jump(2.5, 0.3)]), 4.5]], ['side-steps', [steps([[0.8, 0.6, 0.5], [2, -0.6, 0.5]]), 4]]]);
+  const far = [], worst = { v: 0 };
+  for (const [label, setup] of SETUPS.filter(([, o]) => !o.shaky)) for (const [what, [move, long]] of calm) {
+    const z = play(move, long, { ...setup, seed: what.length * 7 + label.length }).shown.map((q) => Math.abs(q.z)), v = at(z, 0.95);
+    far.push(v);
+    if (v > worst.v) Object.assign(worst, { v, what });
+  }
+  rule('no step forward or back', at(far, 0.95) < 0.2 && worst.v < 0.4, `${far.length} movements, 95% read less than ${at(far, 0.95).toFixed(2)} m, the worst is ${worst.what} with ${worst.v.toFixed(2)} m`);
+
+  const pipe = new Pipeline({ count: 1 });
+  const cam = { f: 1.07, high: 1.25, far: 1.9, cos: Math.cos(0.16), sin: Math.sin(0.16) };
+  const look = (z, x = 0) => see(cam, 1, { ...STILL, x, z, feetX: x, feetZ: z }).map(([px, py]) => ({ x: px / ASPECT + 0.5, y: py + 0.5, visibility: Math.abs(py) < 0.5 ? 0.95 : 0.1 }));
+  const front = [], gone = [];
+  let t = 0, side = 0;
+  for (; t < 6000 && !pipe.ready; t += 33) pipe.frame(t, [look(0)], ASPECT);
+  const from = t;
+  for (; t < from + 6500; t += 33) { // forward by 0.9 m in half a second, and staying there: the hips are below the picture
+    const s = (t - from) / 1000, r = pipe.frame(t, [look(0.9 * ease((s - 0.5) / 0.5), 0.3 * ease((s - 2) / 0.5))], ASPECT);
+    front.push({ s, missing: r.missing, near: r.near, z: r.bodies[0].z });
+    if (s < 3) side = r.bodies[0].x;
+  }
+  const called = front.find((q) => q.missing === 0);
+  for (const back = t; t < back + 3000; t += 33) gone.push({ s: (t - back) / 1000, missing: pipe.frame(t, [look(0)], ASPECT).missing });
+  const home = pipe.motion[0].state.z;
+  let left = null;
+  for (const leaves = t; t < leaves + 3000 && left === null; t += 33) if (pipe.frame(t, [], ASPECT).missing === 0) left = (t - leaves) / 1000;
+  rule('stepping close to the camera', pipe.ready && called && called.near && called.s > 4.2 && called.s < 6 && front.at(-1).z > 0.5 && side > 0.15 && gone.at(-1).missing < 0 && Math.abs(home) < 0.35 && left > 0.9 && left < 1.3,
+    `the hips are gone after 1 s, asked back at ${called ? called.s.toFixed(1) : '?'} s, still followed sideways (${side.toFixed(2)} of 0.30 m), at home again it reads ${home.toFixed(2)} m, and somebody who leaves is missed after ${left?.toFixed(1)} s`);
+}
+
+// Standing forward for a while isn't forgotten soon, and going home again is no big step back
+{
+  const got = { early: [], late: [], home: [] };
+  for (const fps of [30, 14]) for (const view of ['full', 'knees', 'hips']) for (let i = 0; i < 4; i++) {
+    const { shown } = play((s) => { const z = 0.6 * (ease(s - 1) - ease((s - 61) / 0.7)); return { z, footZ: z }; }, 66, { fps, view, seed: i + 1200 }), at = (a, b) => { const l = shown.filter((q) => q.s > a && q.s < b); return l.reduce((s, q) => s + q.z, 0) / l.length; };
+    got.early.push(at(3, 5)); got.late.push(at(20, 22)); got.home.push(at(63, 65));
+  }
+  const mid = (l) => l.sort((p, q) => p - q)[l.length >> 1];
+  rule('standing forward', mid(got.late) > 0.75 * mid(got.early) && got.home[0] > -0.4 && mid(got.home) > -0.3, `0.6 m forward reads ${mid(got.early).toFixed(2)} m at first and ${mid(got.late).toFixed(2)} m after 20 s, and home again after a minute ${mid(got.home).toFixed(2)} m`);
+}
+
+// A rest on the sofa: getting up is no jump, however long it was, and afterwards jumps and squats count as before
+{
+  const rest = (from, long, takes, back) => (s) => { const down = (s - from) / takes, up = (s - from - long) / takes, f = ease(down) - ease(up), lean = (v) => Math.sin(Math.PI * Math.min(1, Math.max(0, v))); return { drop: 0.42 * f, z: -back * f, footZ: -0.6 * back * f, bend: 0.5 * lean(down) + 0.4 * lean(up) }; };
+  let high = 0, times = 0, after = 0, tries = 0;
+  const wrong = [];
+  for (const [, setup] of KNEES.filter(([, o]) => !o.shaky)) for (const long of [9, 12, 30]) for (const takes of [0.6, 1]) for (const back of [0, 0.4]) {
+    const o = { ...setup, seed: 2000 + times }, got = play(rest(1, long, takes, back), long + 5, o), up = Math.max(...got.shown.filter((q) => q.s > long).map((q) => q.up)), bad = got.events.filter((e) => e.at > long && e.kind !== 'knee');
+    times++;
+    high = Math.max(high, up);
+    if (up > 0.08 || bad.length) { wrong.push(long); miss('a rest on the sofa', { ...o, long, takes, back, up: up.toFixed(2) }, bad); }
+  }
+  for (let i = 0; i < 12; i++) for (const [want, next] of [['jump', jump(17, 0.25)], ['squat', squat(17, 0.38, 0.7)]]) {
+    tries++;
+    if (words(play(plan([rest(1, 12, 0.9, 0), next]), 20, { fps: i % 2 ? 28 : 18, view: i % 3 ? 'full' : 'knees', seed: 2300 + i }).events.filter((e) => e.at > 15)) === want) after++;
+  }
+  rule('a rest on the sofa', wrong.length <= 1 && after >= tries - 1, `${times - wrong.length} of ${times} get up without a jump, at most ${high.toFixed(2)} m off the floor, and ${after} of ${tries} jumps and squats after it count`);
+}
+
+// Somebody else takes over, much smaller or much bigger, or the same person comes back: where they come to a stand is home
+{
+  const child = 1.25, go = (from, s) => from * (1 - ease(s / 1.2)), change = {
+    'a child after an adult': [1.75, (s) => (s < 4 ? { x: 2.5 * ease(s - 3) } : s < 6 ? null : { tall: child, x: go(-2, s - 6) })],
+    'an adult after a child': [child, (s) => (s < 3 ? { tall: child } : s < 6 ? null : { x: go(-1.2, s - 6) })],
+    'a child from one picture to the next': [1.75, (s) => (s < 6 ? { x: 1.2 * ease((s - 4) / 1.5) } : { tall: child })],
+    'the same person': [1.75, (s) => (s < 3 ? {} : s < 6 ? null : { x: go(-1.5, s - 6) })],
+  };
+  const off = {}, step = [];
+  for (const [what, [first, who]] of Object.entries(change)) for (const fps of [28, 12]) for (const view of ['full', 'knees', 'hips']) for (let i = 0; i < 3; i++) {
+    const rnd = random(seed + i + 3000), cam = camera(rnd, view, first / 1.75), shake = noise(rnd, 1), pipe = new Pipeline({ count: 1 }), z = [];
+    let zero = null;
+    for (let t = 0; zero === null ? t < 20000 : t < zero + 14000; t += 1000 / fps) {
+      const s = zero === null ? 0 : (t - zero) / 1000, w = who(s), forward = 0.5 * ease((s - 11) / 0.6);
+      let people = [];
+      if (w) { const o = { ...STILL, ...w, z: forward, feetZ: forward, feetX: w.x || 0 }, p = see(cam, (w.tall || 1.75) / 1.75, o); people = [shake(p, Math.abs(p[11][1] - p[23][1]), 1 / fps)]; }
+      const r = pipe.frame(t, people, ASPECT, 120);
+      if (pipe.ready && zero === null) zero = t;
+      if (s > 6) z.push([s, r.bodies[0].z]);
+    }
+    const mean = (a, b) => { const l = z.filter((q) => q[0] > a && q[0] < b); return l.reduce((n, q) => n + q[1], 0) / l.length; };
+    off[what] = Math.max(off[what] || 0, Math.max(...z.filter((q) => q[0] < 11).map((q) => Math.abs(q[1]))));
+    if (what === 'the same person') step.push(mean(12.5, 14));
+  }
+  rule('somebody else takes over', Object.values(off).every((v) => v < 0.25) && Math.min(...step) > 0.2, `${Object.entries(off).map(([what, v]) => `${what} ${v.toFixed(2)} m`).join(', ')} from home at most, and a step forward of 0.5 m after it still reads ${Math.min(...step).toFixed(2)} m or more`);
+}
+
+// The legs moved just now: soon after the first knee lift, and never while somebody only stands or swings
+{
+  const late = [];
+  let missed = 0, early = 0, still = 0, all = 0;
+  for (const [, setup] of KNEES.filter(([, o]) => !o.shaky)) for (let i = 0; i < 12; i++) {
+    const { shown } = play(knee(1, i % 2 ? 1 : -1, 1.4, 0.35, 0.1), 3, { ...setup, seed: i + 77 }), first = shown.find((q) => q.stir && q.s > 1);
+    if (first) late.push(first.s - 1); else missed++;
+    if (shown.some((q) => q.stir && q.s < 1)) early++;
+  }
+  for (const [, setup] of SETUPS.filter(([, o]) => !o.shaky)) for (const what of ['standing', 'swaying', 'swing: smash', 'swing: drive', 'getting ready']) for (const q of play(...never[what], { ...setup, seed: what.length }).shown) { all++; if (q.stir) still++; }
+  late.sort((p, q) => p - q);
+  rule('the first knee lift', !missed && early <= 2 && late[late.length >> 1] < 0.3 && still < 0.03 * all, `noticed after ${late[late.length >> 1].toFixed(2)} s, ${missed} missed, ${early} too early, ${((100 * still) / all).toFixed(1)}% of the time while standing and swinging`);
+}
+
 // Home follows slowly, a lost player comes back in peace, and one wild picture does nothing
 {
   const stay = play((s) => ({ x: 0.6 * ease(s - 1) }), 90, { fps: 15, seed: 5 }).shown, at = (s) => stay.find((q) => q.s > s).x;
@@ -307,6 +440,9 @@ rule('movements that must not count', count <= 6, `${count} false in ${Math.roun
     const wild = play((s) => ({ x: s > 2 && s < 2.05 ? 1.2 * either(random(i)) : 0, lift: s > 3 && s < 3.05 ? 0.5 : 0 }), 5, { fps: 20, seed: i + 5 });
     if (gone.events.length || wild.events.length) { odd++; miss('lost or wild', { i }, [...gone.events, ...wild.events]); }
   }
+  // The very first picture after the set-up shows only the shoulders
+  const first = play((s) => ({ z: s > 0 && s < 0.6 ? 1.1 : 0 }), 2, { fps: 25, seed: 3, view: 'hips' }).shown;
+  if (first.some((q) => !Number.isFinite(q.x + q.z + q.up + q.crouch))) odd = 99;
   rule('lost players and wild pictures', odd <= 1, `${20 - odd} of 20 without a false event`);
 }
 

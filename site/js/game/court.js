@@ -7,15 +7,32 @@ import { Effects } from './effects.js';
 import { Athlete } from './athlete.js';
 import { Match } from './badminton.js';
 import { Replay } from './replay.js';
-import { Workout } from './workout.js';
+import { Gym } from './gym.js';
 import './cricket-moves.js'; // also has the coach's movements
 import { damp, smooth, blob, aim, lens } from './view.js';
 
-const BLUE = '#2aa8ff', ORANGE = '#ff8a1f', VIOLET = '#a06bff';
+const BLUE = '#3f86d0', ORANGE = '#d9703f', GOLD = '#c9a24a';
 const RIVALS = { easy: ['PIP', 'MOMO'], medium: ['NOVA', 'KIKO'], pro: ['BLAZE', 'STORM'] };
 const MEANS = { clear: 'High, to the back', drive: 'Flat and fast', drop: 'Soft, just over the net' };
 const SHOTS = { smash: 'SMASH!', clear: 'HIGH CLEAR', drive: 'DRIVE', drop: 'DROP SHOT', serve: 'SERVE', low: 'SHORT SERVE' };
+const HUES = { perfect: 0xffd34d, good: 0x35e09a, early: 0xff9a3c, late: 0xff9a3c, miss: 0xff4d5e }; // how good a hit was, shown where it happened
 const UP = new Vector3(0, 1, 0), A = new Vector3(), B = new Vector3(), Q = new Quaternion(), POINT = new Vector3();
+
+// The match camera. home: how far behind the net it stands, y: how high, room: at least this far behind the player, fov: its lens,
+// low: from the middle of the picture down to where feet may still be, in radians
+export const PLACES = {
+  solo: { home: 11.6, y: 3.55, room: 5.4, fov: 44, low: 0.34 }, coop: { home: 11.8, y: 4.3, room: 5.4, fov: 44, low: 0.34 }, versus: { home: 11.4, y: 4, room: 5.2, fov: 56, low: 0.45 },
+};
+// It keeps its place, or the player and the whole court would grow and shrink at every shot. Only for someone right at the back line it goes
+// back a little, and for a very high shuttle. deep: how far behind the net the player is, high: where the shuttle is
+export function stand(e, place, deep, high, dt) {
+  const far = Math.max(place.home, deep + place.room);
+  e.far = damp(e.far || far, far, far > e.far ? 6 : 1.5, dt);
+  e.over = damp(e.over || 0, Math.max(0, high - 4) * 0.2, 2, dt);
+  return e.far + e.over;
+}
+// How high it looks: after the shuttle, but never past the player's feet
+export const gaze = ({ y, low }, z, deep, over) => Math.min(1.35 + over, y - (z + 1.7) * Math.tan(Math.atan(y / (z - deep)) - low));
 
 // Cork, band and sixteen feathers in one mesh, more than twice life size so it can be seen from the sofa
 function shuttlecock() {
@@ -39,7 +56,7 @@ function shuttlecock() {
 
 export class Court {
   constructor({ stage, sound, hud }) {
-    Object.assign(this, { stage, sound, hud, onOver: null, state: 'demo', paused: false, lost: 0, clock: 0, stateAt: 0, t: 0, heat: 0, athletes: [], match: null });
+    Object.assign(this, { stage, sound, hud, onOver: null, state: 'demo', paused: false, lost: 0, clock: 0, stateAt: 0, t: 0, heat: 0, athletes: [], match: null, gym: null, lesson: null });
     this.arena = new Arena(stage);
     this.effects = new Effects(stage);
     this.near = new PerspectiveCamera(44, 16 / 9, 0.1, 120);
@@ -67,8 +84,9 @@ export class Court {
     this.match.start(0);
   }
 
-  // options: { mode, levels, hands, to, lag, effort, workout: { minutes, warm, cool } }
+  // options: { mode, levels, hands, to, timing: { wait, lag } as remembered, effort, workout: { minutes, warm, cool } }
   play(options) {
+    if (!options.timing && options.lag === 0) options = { ...options, timing: { wait: 0, lag: 0 } }; // mouse and keys
     const { mode, levels, hands } = options, rivals = RIVALS[levels[0]];
     const me = { kit: 'blue', look: 0, name: 'P1', number: 1, hand: hands[0] }, you = { kit: 'orange', look: 3, name: 'P2', number: 2, hand: hands[1] };
     const them = [{ kit: mode === 'coop' ? 'violet' : 'orange', look: { easy: 6, medium: 1, pro: 4 }[levels[0]], name: rivals[0], number: 7, hand: 'right' }, { kit: 'violet', look: 5, name: rivals[1], number: 11, hand: 'left' }];
@@ -78,30 +96,26 @@ export class Court {
     this.split = mode === 'versus';
     this.cameras = this.split ? [this.near, this.far] : [this.near];
     this.names = [mode === 'coop' ? 'P1 + P2' : 'P1', mode === 'coop' ? 'RIVALS' : mode === 'versus' ? 'P2' : rivals[0]];
-    this.colors = [BLUE, mode === 'coop' ? VIOLET : ORANGE];
+    this.colors = [BLUE, mode === 'coop' ? GOLD : ORANGE];
     this.hud.setup({ sport: 'badminton', split: this.split, names: this.names, colors: this.colors, to: Number.isFinite(this.match.to) ? this.match.to : 0, workout: !!options.workout });
     this.hud.score(0, 0, 0, '');
     this.arena.score(0, 0, 0);
     this.arena.show('intro');
     this.hud.show(false);
     this.sound.cheer(0.6);
-    if (options.workout) {
-      this.workout = new Workout(options.workout);
-      this.coach = new Athlete({ detail: this.stage.level === 'high' ? 2 : 1, gear: 'none', kit: 'coach', look: 3, name: 'COACH', number: 1 });
-      this.coach.root.visible = false;
-      this.stage.scene.add(this.coach.root);
-    }
+    if (options.workout) this.gym = new Gym(this, options.workout);
     this.go('intro');
   }
 
   cast(options, who) {
     this.leave();
     this.match = new Match(options);
-    const detail = this.stage.level === 'high' ? 2 : 1;
-    this.athletes = who.map((w) => new Athlete({ detail, gear: 'racket', ...w }));
+    const { stage } = this, near = stage.level === 'high' ? 2 : stage.rich && options.mode !== 'versus' ? 1.5 : 1; // a split screen draws everyone twice
+    this.athletes = who.map((w, i) => new Athlete({ detail: near === 1.5 && i > 1 ? 1 : near, gear: 'racket', ...w }));
     for (const a of this.athletes) this.stage.scene.add(a.root);
     this.replay = new Replay(this.athletes);
-    this.swung = this.athletes.map(() => null);
+    this.aimed = this.swish = this.way = null; // the rival's shot whose aim is shown, a swing still to be heard, and the step hint on screen
+    this.hinted = -1;
     this.split = false;
     this.t = 0;
     this.listen();
@@ -109,9 +123,10 @@ export class Court {
 
   leave() {
     for (const a of this.athletes) { this.stage.scene.remove(a.root); a.dispose(); }
-    if (this.coach) { this.stage.scene.remove(this.coach.root); this.coach.dispose(); }
+    if (this.gym) this.gym.dispose();
+    this.teach(null);
     this.athletes = [];
-    this.workout = this.coach = null;
+    this.gym = null;
     this.effects.confetti(false);
     this.effects.target(null);
     this.effects.bubble(null);
@@ -124,12 +139,14 @@ export class Court {
   listen() {
     const m = this.match, { sound, hud, arena, effects } = this, demo = m.mode === 'demo';
     const pan = (x) => Math.max(-0.7, Math.min(0.7, x / 4));
-    const half = (p) => (this.split ? p.side : null);
+    const half = (p) => (this.split ? p.side : null), who = (p) => (m.mode === 'coop' ? `P${(p.human ?? 0) + 1} ` : ''); // two people share one picture: say whose swing it was
     m.on('serve', ({ player }) => {
       this.replay.begin();
       this.note();
       if (demo) return;
+      if (!m.matchPoint) arena.board(null); // the last point's word is gone when play goes on
       hud.rally(0);
+      this.point(null);
       hud.prompt(player.human !== null ? (m.humans.length > 1 ? `P${player.human + 1}: swing to serve` : 'Swing to serve') : '', half(player));
       for (const a of this.athletes) a.mood('ready');
     });
@@ -139,39 +156,43 @@ export class Court {
       else m.flight.place(late, POINT);
       const kind = hit.serve ? 'serve' : hit.type || (POINT.y > 1.7 ? 'smash' : POINT.y < 1 ? 'clear' : 'drive');
       this.athletes[p.i].swing(kind, { at: hit.at, now: m.now, point: POINT, power: hit.power });
-      if (!demo) sound.whoosh(0.3 + 0.6 * hit.power, pan(p.x));
+      if (!demo) this.swish = { at: hit.at - 0.15, power: 0.3 + 0.6 * hit.power, pan: pan(p.x) }; // the arm moves now, but is heard just before the hit
     });
+    m.on('aim', (hit) => { if (!demo) this.aimed = hit; });
     m.on('contact', (hit) => {
-      const kind = hit.serve ? 'serve' : hit.type || 'drive', quiet = demo ? 0.4 : 1;
+      const kind = hit.serve ? 'serve' : hit.type || 'drive', quiet = demo ? 0.4 : 1, judged = hit.p.human !== null && !hit.serve, hue = judged ? HUES[hit.grade] : this.tint(hit.p);
       hit.heard = kind;
       sound.hit(kind, (0.4 + 0.6 * hit.power) * quiet, pan(hit.x));
-      effects.spark(hit.x, hit.y, hit.z, this.tint(hit.p), kind === 'smash' ? 1.8 : 0.6 + 0.6 * hit.power);
+      effects.spark(hit.x, hit.y, hit.z, hue, kind === 'smash' ? 1.8 : 0.6 + 0.6 * hit.power);
+      if (judged) effects.pop(hit.x, hit.y, hit.z, hue);
       effects.trail(0).clear();
-      if (hit.p.human !== null && !hit.serve) hud.timing(hit.error, hit.grade, half(hit.p));
+      if (judged) hud.timing(hit.error, who(hit.p) + hit.grade, half(hit.p));
       m.players.forEach((p, i) => { if (p.side !== hit.p.side) this.athletes[i].split(); }); // a little hop as the other side hits, like real players
     });
     const launched = (hit) => {
-      const { p, kind } = hit, person = p.human !== null, name = `P${(p.human ?? 0) + 1}`;
-      effects.trail(0).color(kind === 'smash' ? 0xffd27a : 0xbfe6ff);
+      const { p, kind } = hit, person = p.human !== null, name = who(p);
+      effects.trail(0).color(kind === 'smash' ? 0xffd9a0 : 0xe8eef4);
       if (demo) return;
       if (m.shots > 1) hud.rally(m.shots);
       if (kind === 'smash') {
         if (hit.heard !== 'smash') sound.hit('smash', hit.power, pan(hit.x));
         this.stage.punch = person ? 1 : 0.5;
         this.eye.push = 1;
-        if (person) { hud.call(`${name} ${hit.jump ? 'JUMP SMASH!' : 'SMASH!'}`, { side: half(p), kind: 'smash', sub: `${Math.round(hit.speed)} km/h` }); arena.board(hit.jump ? 'JUMP SMASH!' : 'SMASH!'); arena.cheer(0.35, p.human); }
-      } else if (person && !hit.serve) hud.call(hit.grade === 'perfect' ? 'PERFECT!' : SHOTS[kind], { side: half(p), kind: hit.grade === 'perfect' ? 'perfect' : 'info', sub: hit.low ? 'Too low to smash' : hit.grade === 'perfect' ? SHOTS[kind] : MEANS[kind] });
-      if (m.shots === 10 || m.shots === 20 || m.shots === 30) { hud.call(`RALLY ${m.shots}!`, { side: null, kind: 'point' }); arena.board(m.shots < 30 ? `RALLY ${m.shots}` : null); arena.cheer(0.7, -1); sound.cheer(0.5); }
+        if (person) { hud.call(`${name}${hit.jump ? 'JUMP SMASH!' : 'SMASH!'}`, { side: half(p), kind: 'smash', sub: `${Math.round(hit.speed)} km/h` }); arena.board(hit.jump ? 'JUMP SMASH!' : 'SMASH!'); arena.cheer(0.35, p.human); }
+      } else if (person && !hit.serve) hud.call(name + SHOTS[kind], { side: half(p), kind: hit.grade === 'perfect' ? 'perfect' : 'info', sub: hit.low ? 'Too low to smash' : hit.placed ? 'In position' : MEANS[kind] });
+      if (m.shots === 10 || m.shots === 20 || m.shots === 30) { arena.board(m.shots < 30 ? `RALLY ${m.shots}` : null); arena.cheer(0.7, -1); sound.cheer(0.5); }
       hud.prompt('', half(p));
-      this.sent = person ? null : m.receiver;
     };
     m.on('launch', launched).on('bend', launched);
-    m.on('whiff', ({ player, why }) => {
+    m.on('whiff', ({ player, why, way }) => {
       const a = this.athletes[player.i];
       POINT.set(player.x + player.racket * 0.4, 1.9, player.z - player.back * 0.5);
-      a.swing('drive', { at: m.now + 0.05, now: m.now, point: POINT, power: 0.4 });
+      if (a.copying) a.tip(POINT); // the player's own swing is on screen already
+      else a.swing('drive', { at: m.now + 0.05, now: m.now, point: POINT, power: 0.4 });
       sound.whoosh(0.5, pan(player.x));
-      if (why) hud.call({ early: 'TOO EARLY', late: 'TOO LATE', far: 'STEP CLOSER' }[why], { side: half(player), kind: 'miss' });
+      if (!why) return;
+      effects.pop(POINT.x, POINT.y, POINT.z, HUES.miss);
+      hud.call(who(player) + (way ? `STEP ${way.toUpperCase()}` : { early: 'TOO EARLY', late: 'TOO LATE', far: 'OUT OF REACH' }[why]), { side: half(player), kind: 'miss', sub: way ? 'It was out of reach' : '' });
     });
     m.on('floor', ({ x, z, net }) => {
       effects.puff(x, z);
@@ -185,6 +206,7 @@ export class Court {
       if (demo) { if (a > 20 || b > 20) m.score = [0, 0]; return; }
       const big = Math.min(1, 0.3 + shots * 0.05);
       this.note();
+      this.point(null);
       hud.prompt('');
       arena.score(a, b, side);
       arena.cheer(big, side);
@@ -198,7 +220,7 @@ export class Court {
     });
     m.on('over', ({ side }) => {
       const mine = m.players.some((p) => p.side === side && p.human !== null), word = m.mode === 'versus' ? `P${side + 1} WINS!` : mine ? 'YOU WIN!' : `${this.names[1]} WIN${m.mode === 'coop' ? '' : 'S'}`;
-      hud.call(word, { side: null, kind: 'point', sub: m.score.join(' - ') });
+      hud.call(word, { side: null, team: side, kind: 'point', sub: m.score.join(' - '), big: true });
       arena.board(mine ? 'YOU WIN!' : null);
       arena.show('win');
       sound.ui(mine ? 'win' : 'lose');
@@ -209,9 +231,22 @@ export class Court {
     });
   }
 
+  // Which way to step, at the edge of the screen: 'left' 'right' 'forward' 'back', or null. With two people in one picture an arrow doesn't say who is meant, words do
+  point(way, side = null) {
+    if (way === this.way) return;
+    this.way = way;
+    if (this.match.mode === 'coop') this.hud.prompt(way ? `P${this.wayOf.human + 1}: step ${way}` : ''); else this.hud.step?.(way, side);
+  }
+
+  // How late this camera and these players usually are, for the next match. null when nobody played
+  get timing() {
+    const all = this.match.humans.map((p) => p.timing.saved), middle = (key) => all.reduce((sum, t) => sum + t[key], 0) / all.length;
+    return all.length ? { wait: middle('wait'), lag: middle('lag') } : null;
+  }
+
   note() { const m = this.match; this.hud.score(m.score[0], m.score[1], m.serving, m.matchPoint && Number.isFinite(m.to) ? 'MATCH POINT' : ''); }
   get tight() { const [a, b] = this.match.score; return Math.abs(a - b) <= 3; }
-  tint(p) { return p.side === 0 ? (p.human === 1 ? 0xff8a1f : 0x2aa8ff) : this.match.mode === 'coop' ? 0xa06bff : 0xff8a1f; }
+  tint(p) { return p.side === 0 ? (p.human === 1 ? 0xd9703f : 0x3f86d0) : this.match.mode === 'coop' ? 0xc9a24a : 0xd9703f; }
 
   // What the players do. at is in this page's milliseconds.
 
@@ -219,10 +254,11 @@ export class Court {
   shot({ player, type, power, dir }) { if (this.playing && !this.coaching) this.match.shot(player, type, power, dir); }
   moved({ player, kind, at }) {
     if (!this.playing) return;
-    if (this.workout && this.workout.coached) { if (this.workout.moved(kind)) { this.sound.ui('move'); this.hud.prompt(`${this.workout.part.name}: ${this.workout.count}`); } return; }
+    if (this.coaching) { this.gym.moved(player, kind); return; }
     if (kind === 'jump') this.match.jump(player, at / 1000 - this.lost);
   }
-  get coaching() { return !!this.workout && this.workout.coached; }
+  get coaching() { return !!this.gym && this.gym.coaching; }
+  get coach() { return this.gym ? this.gym.coach : null; }
   get playing() { return !this.paused && this.state === 'play'; }
   get busy() { return this.state === 'play' && !this.coaching && this.match.phase === 'rally'; }
   get standing() { const [a, b] = this.match.score; return this.state === 'demo' ? null : { a, b, names: this.names, colors: this.colors }; }
@@ -233,69 +269,53 @@ export class Court {
     if (on) this.pausedAt = now; else this.lost += (now - this.pausedAt) / 1000;
   }
 
+  // A lesson on this court (lesson3d.js), or null to end it. It has update(now, dt, puppets), film(eye, camera, dt) and dispose()
+  teach(lesson) {
+    if (this.lesson) this.lesson.dispose();
+    this.lesson = lesson;
+    for (const a of this.athletes) a.root.visible = !lesson;
+    if (lesson) { this.effects.target(null); this.effects.bubble(null); this.effects.trail(0).clear(); this.birdie.visible = this.birdieShade.visible = false; this.cameras = [this.near]; }
+  }
+
   // Every frame. now in ms, dt in seconds, puppets: the real players' bodies
   update(now, dt, puppets) {
+    if (this.lesson) {
+      this.clock += dt;
+      this.lesson.update(now, dt, puppets);
+      this.lesson.film(this.eye, this.near, dt);
+      this.arena.update(dt, now / 1000, 0.2);
+      this.effects.update(dt, now / 1000);
+      return;
+    }
     const m = this.match, { arena, effects } = this;
     this.clock += this.paused ? 0 : dt;
-    const since = this.clock - this.stateAt;
+    let since = this.clock - this.stateAt;
     if (!this.paused) {
-      if (this.state === 'intro' && since > 3.4) { this.go('play'); this.hud.show(true); this.hud.count(null); m.start(0); }
+      if (this.state === 'intro' && since > (this.options.short ? 1.4 : 3.4)) { this.go('play'); this.hud.show(true); this.hud.count(null); m.start(0); }
       if (this.state === 'replay') this.rerun(since, now, dt);
       else {
-        if (this.workout && this.state === 'play') this.train(dt);
-        for (const p of m.humans) m.body(p.human, puppets[p.human].x);
-        if (this.coaching) { this.lost += dt; this.lead(dt); } else {
+        if (this.gym && this.state === 'play') this.gym.train(dt);
+        for (const p of m.humans) { const b = puppets[p.human], at = b.ahead ? b.ahead(now) : b; m.body(p.human, at.x, at.z ?? null); }
+        if (this.coaching) { this.lost += dt; this.gym.lead(now, dt, puppets); } else {
           m.update(now / 1000 - this.lost);
-          this.move(now, puppets);
+          this.move(now, dt, puppets);
         }
       }
+      since = this.clock - this.stateAt; // the last point may have ended the match just now
       if (this.state === 'won' && since > 4.2) { if (this.replay.seconds > 1.5) { this.go('replay'); this.hud.replay(true); effects.confetti(false); effects.trail(0).clear(); arena.board('REPLAY'); } else this.finish(); }
       if (this.state === 'won' && since > 0.5 && since - dt <= 0.5) effects.confetti(true);
     }
     this.heat = damp(this.heat, this.state === 'play' ? 0.25 + 0.5 * m.heat + (m.shots > 4 ? 0.15 : 0) + (m.matchPoint ? 0.2 : 0) : this.state === 'demo' ? 0.2 : 0.7, 1.5, dt);
     this.drawShuttle();
-    this.film(since, dt);
+    this.film(this.clock - this.stateAt, dt);
     arena.update(dt, now / 1000, this.heat);
     effects.update(dt, now / 1000);
     this.sound.crowd(this.state === 'demo' ? 0.12 : this.paused ? 0.15 : this.heat);
   }
 
-  // The workout's plan: what comes next, and the strip with the time and the calories
-  train(dt) {
-    const w = this.workout, { hud, sound, match: m } = this, before = Math.ceil(w.left), was = this.coaching, part = w.update(dt, m.phase !== 'rally');
-    const { effort } = this.options, kcal = effort ? Math.round(effort.sum('kcal')) : 0;
-    hud.burn({ time: Math.ceil(w.total - w.past), kcal, note: w.i < 0 ? '' : `${w.part.name} · ${Math.ceil(w.left)} s${w.part.rounds ? ` · round ${w.part.round} of ${w.part.rounds}` : ''}` });
-    if (w.done) { this.winner = 0; this.go('done'); hud.prompt(''); hud.show(false); sound.ui('win'); sound.say('Workout done. Well played!'); this.arena.cheer(1, -1); this.onOver(this.result()); return; }
-    if (part) {
-      m.tempo = part.tempo;
-      this.arena.board(null);
-      sound.ui('go');
-      sound.say(part.say);
-      sound.music(part.kind === 'play' ? 'match' : 'rest', part.kind === 'play' ? part.tempo - 0.55 : 0.5);
-      hud.call(part.name, { side: null, kind: part.kind === 'play' ? 'point' : 'info' });
-      hud.prompt(part.tip || (part.kind === 'play' && m.phase === 'serve' && m.server.human !== null ? 'Swing to serve' : ''));
-      this.coach.root.visible = this.coaching;
-      if (this.coaching) {
-        this.coach.mood(part.mood);
-        this.effects.target(null); this.effects.bubble(null); this.effects.trail(0).clear();
-        for (const a of this.athletes) a.arms(null);
-      } else if (was) hud.rally(0);
-    } else if (this.coaching && w.left <= 3 && Math.ceil(w.left) !== before) sound.ui('count');
-  }
-
-  // The coach stands in front of the camera and shows the exercise; the players watch from the sides
-  lead(dt) {
-    const c = this.coach, t = this.clock;
-    c.place(0, 0, 1.1, Math.PI);
-    c.look(A.set(this.eye.x, 1.6, this.eye.z));
-    c.update(dt, t);
-    this.athletes.forEach((a, i) => { a.place(i ? 2.5 : -2.5, 0, 0.2, Math.PI + (i ? 0.4 : -0.4)); a.mood('idle'); a.look(null); a.update(dt, t); });
-    this.spot.live = false;
-  }
-
   // Athletes and markers follow the rules' positions
-  move(now, puppets) {
-    const m = this.match, { effects } = this, step = Math.max(0, m.now - this.t);
+  move(now, dt, puppets) {
+    const m = this.match, { effects, swish } = this, step = Math.max(0, m.now - this.t);
     this.t = m.now;
     if (!(now / 1000 - this.lost < m.hold)) Object.assign(this.spot, m.shuttle);
     m.players.forEach((p, i) => {
@@ -304,17 +324,28 @@ export class Court {
       a.place(p.x, person ? Math.max(0, puppets[p.human].up) : 0, p.z, face);
       a.arms(person ? puppets[p.human].arms(now) : null);
       if (a.look) a.look(this.spot);
-      a.update(step, m.now);
+      a.update(person ? dt : step, m.now); // people never freeze: their steps and arms go on while the shuttle hangs on the strings
     });
+    if (swish && m.now >= swish.at) { this.swish = null; this.sound.whoosh(swish.power, swish.pan); }
     if (this.state === 'play') this.replay.record(m.now, this.spot);
     const r = m.receiver, mine = this.state === 'play' && m.phase === 'rally' && r && r.human !== null && m.meet.at < Infinity;
-    if (!mine) { effects.target(null); effects.bubble(null); if (this.hinted) { this.hud.prompt('', this.split ? this.hinted.side : null); this.hinted = null; } return; }
-    const f = Math.min(1, (m.now - m.launched) / (m.meet.at - m.launched)), hue = this.tint(r);
+    if (!mine) {
+      effects.bubble(null);
+      this.point(null, this.split && this.wayOf ? this.wayOf.side : null);
+      // While the rival winds up, the wide ring lies where they are aiming
+      const hit = this.aimed;
+      if (hit && this.state === 'play' && (hit === m.pending || hit === m.plan)) effects.target(hit.toX, hit.toZ, this.tint(m.humans[m.humans.length > 1 && hit.toX > 0 ? 1 : 0]), 0);
+      else { this.aimed = null; effects.target(null); }
+      return;
+    }
+    // The rings close a little before the shuttle is there, because a swing is seen a little late
+    const f = Math.min(1, (m.now - m.launched) / (m.meet.cue - m.launched)), hue = this.tint(r);
     effects.target(m.flight.endX, m.flight.endZ, hue, f);
-    effects.bubble(m.meet.x, m.meet.y, m.meet.z, hue, f);
-    // Say which way to step when the shuttle is going where they can't reach
-    const own = r.homeX + r.body * 2.3 * r.right, way = (m.meet.x - own) * r.right, far = f > 0.25 && f < 0.95 && Math.abs(way) * (1 - r.level.assist) > r.level.reach - 0.3;
-    if (far && this.hinted !== r) { this.hinted = r; this.hud.prompt(way > 0 ? 'Step right ▶' : '◀ Step left', this.split ? r.side : null); }
+    if (m.pending) effects.bubble(null); else effects.bubble(m.meet.x, m.meet.y, m.meet.z, hue, f); // after the swing, the hit itself shows how good it was
+    // Which way to step, once a shot, until they are close enough
+    const way = f > 0.1 && f < 0.95 ? m.hint(r) : null;
+    if (this.hinted !== m.launched) { if (way) { this.hinted = m.launched; this.wayOf = r; this.point(way, this.split ? r.side : null); } }
+    else if (this.way && way !== this.way) this.point(null, this.split ? r.side : null);
   }
 
   drawShuttle() {
@@ -326,6 +357,7 @@ export class Court {
     const far = B.length();
     if (far > 0.004 && far < 3) { Q.setFromUnitVectors(UP, B.multiplyScalar(1 / far)); birdie.quaternion.slerp(Q, 0.5); } // cork first
     birdie.position.copy(A);
+    birdie.scale.setScalar(this.state === 'replay' ? 0.55 : spot.live ? 1 : 0.7); // big only in flight, where it has to be seen from the sofa
     this.birdieShade.position.set(spot.x, 0.014, spot.z);
     this.birdieShade.scale.setScalar(1 + spot.y * 0.12);
     if (spot.live) effects.trail(0).add(spot.x, spot.y, spot.z);
@@ -354,16 +386,18 @@ export class Court {
     const m = this.match, [p, q] = m.humans.map((h) => h.stats), both = (key) => (q ? `${p[key]}, ${q[key]}` : String(p[key])), who = q ? ' P1, P2' : '';
     const won = m.players.some((h) => h.side === this.winner && h.human !== null), top = Math.round(Math.max(p.top, q ? q.top : 0));
     const hits = p.hits + (q ? q.hits : 0), swings = p.swings + (q ? q.swings : 0);
-    if (this.workout) {
+    if (this.gym) {
+      const done = this.gym.stats ? this.gym.stats(3) : [];
       return {
-        title: 'Workout done!', text: `${Math.round(this.workout.total / 60)} minutes. Well played!`,
-        score: { a: m.score[0], b: m.score[1], names: this.names, colors: this.colors, won: m.score[0] >= m.score[1] ? 0 : 1 },
+        title: 'Workout done!', text: `${Math.round(this.gym.workout.total / 60)} minutes. Well played!`,
+        score: { a: m.score[0], b: m.score[1], names: this.names, colors: this.colors, won: m.score[0] === m.score[1] ? -1 : m.score[0] > m.score[1] ? 0 : 1 },
         stats: [
+          ...done,
           { label: 'Swings', value: String(swings), key: 'swings', score: swings },
           { label: 'Longest rally', value: String(m.longest), key: 'rally', score: m.longest },
           { label: 'Fastest smash', value: top ? `${top} km/h` : '–', key: 'smash', score: top },
           { label: 'Swings that hit', value: swings ? `${Math.round((100 * hits) / swings)}%` : '–' },
-        ],
+        ].slice(0, done.length ? done.length + 2 : 4),
       };
     }
     return {
@@ -385,26 +419,26 @@ export class Court {
     e.push = Math.max(0, e.push - dt * 2.6);
     if (this.coaching && this.state === 'play') {
       this.cameras = [this.near];
-      aim(e, Math.sin(this.clock * 0.25) * 0.8, 1.7, 7.4, 0, 1.08, 1, 3, dt);
-      lens(this.near, e, 34);
+      this.gym.film(e, this.near, dt);
     } else if (this.state === 'play' || (this.state === 'intro' && since > 0)) {
-      const p = m.players[0], wide = this.split, pair = m.mode === 'coop';
-      const mid = pair ? (m.players[0].x + m.players[1].x) / 2 : p.x, tall = Math.max(0, spot.y - 4) * 0.32;
-      const f = this.state === 'intro' ? smooth((since - 0.2) / 3) : 1; // sweeps in from high in the stands
-      const x = mid * 0.32, y = wide ? 4 : pair ? 4.3 : 3.55, z = wide ? 10.9 : pair ? 11.4 : 10.3;
-      aim(e, x + (1 - f) * -7, y + (1 - f) * 5.5 - e.push * 0.15, z + (1 - f) * -5 - e.push * 0.8, mid * 0.18 + spot.x * 0.05, 1.35 + tall, -1.7, this.state === 'intro' ? 60 : 5, dt);
-      lens(this.near, e, wide ? 56 : 44);
+      const p = m.players[0], wide = this.split, pair = m.mode === 'coop', place = PLACES[m.mode] || PLACES.solo, { y, room, fov } = place;
+      const mid = pair ? (m.players[0].x + m.players[1].x) / 2 : p.x;
+      const f = this.state === 'intro' ? smooth((since - 0.2) / (this.options.short ? 1.1 : 3)) : 1; // sweeps in from high in the stands
+      const deep = Math.max(m.depth(p), pair ? m.depth(m.players[1]) : 0), x = mid * 0.32, z = stand(e, place, deep, spot.y, dt), look = gaze(place, z, deep, e.over);
+      aim(e, x + (1 - f) * -7, y + (1 - f) * 5.5 - e.push * 0.15, z + (1 - f) * -5 - Math.min(e.push * 0.8, z - deep - room + 0.5), mid * 0.18 + spot.x * 0.05, look, -1.7, this.state === 'intro' ? 60 : look < e.ly - 0.05 ? 10 : 5, dt); // quicker on the way down, or the feet of a player who runs to the back line leave the picture
+      lens(this.near, e, fov);
       if (wide) {
-        const q = m.players[1];
-        aim(this.eye2, q.x * 0.32, 4, -10.9 + e.push * 0.8, q.x * 0.18 + spot.x * 0.05, 1.35 + tall, 1.7, 5, dt);
-        lens(this.far, this.eye2, 56);
+        const q = m.players[1], back = m.depth(q), far = stand(this.eye2, place, back, spot.y, dt), down = gaze(place, far, back, this.eye2.over);
+        aim(this.eye2, q.x * 0.32, y, -far + Math.min(e.push * 0.8, far - back - room + 0.5), q.x * 0.18 + spot.x * 0.05, down, 1.7, down < this.eye2.ly - 0.05 ? 10 : 5, dt);
+        lens(this.far, this.eye2, fov);
       }
     } else if (this.state === 'won' || this.state === 'done') {
       this.cameras = [this.near];
       const p = m.players.find((q) => q.side === this.winner) || m.players[0], turn = -0.5 + (this.clock - this.stateAt) * 0.13, face = p.side ? 1 : -1;
-      aim(e, p.x + Math.sin(turn) * 3.4, 1.5, p.z + Math.cos(turn) * 3.6 * face, p.x, 1.25, p.z, since < dt * 2 && this.state === 'won' ? 1000 : 4, dt);
+      aim(e, p.x + Math.sin(turn) * 3.4, 1.25, p.z + Math.cos(turn) * 3.6 * face, p.x, 1.2, p.z, since < dt * 2 && this.state === 'won' ? 1000 : 4, dt);
       lens(this.near, e, 40);
     } else if (this.state === 'replay') {
+      this.cameras = [this.near]; // one picture, also after a split screen
       aim(e, 5.6, 1.7, spot.z * 0.35 + 1.5, spot.x * 0.6, 1.2 + spot.y * 0.25, spot.z * 0.7, since < dt * 2 ? 1000 : 5, dt);
       lens(this.near, e, 46);
     } else { // behind the menus: a slow walk round the court

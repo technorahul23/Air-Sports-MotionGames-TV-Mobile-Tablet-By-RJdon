@@ -3,7 +3,7 @@ import { make, put, list, css, iconOf, art, hasArt } from './art.js';
 
 const FRAME = `
   <div class="r-head"><h1></h1><p></p></div><div class="r-bar"><i></i></div>
-  <div class="r-score"></div><dl class="r-stats"></dl><div class="r-rows"></div>
+  <ul class="f-lights r-lights"></ul><div class="r-score"></div><dl class="r-stats"></dl><div class="r-rows"></div>
   <nav class="r-cards"></nav><p class="r-hint"></p><nav class="r-items"></nav><nav class="r-main"></nav>`;
 // While a match runs the phone only films. One button, so nothing can be hit by accident.
 const PLAY = { id: 'play', title: 'Game on', text: 'Eyes on the big screen', items: [{ id: 'pause', label: 'Pause', main: true }] };
@@ -55,7 +55,7 @@ export function remote(el, screen, onPress) {
   }
   phones.set(el, onPress);
   const s = !screen ? PLAY : screen.id === 'play' ? { ...PLAY, ...screen } : screen, items = s.items || [];
-  const [head, bar, score, stats, rows, cards, hint, small, main] = el.children;
+  const [head, bar, lights, score, stats, rows, cards, hint, small, main] = el.children;
   el.classList.toggle('r-playing', s.id === 'play');
   head.classList.toggle('r-large', s.id === 'place');
   bar.hidden = s.progress === undefined;
@@ -64,8 +64,10 @@ export function remote(el, screen, onPress) {
   put(head.children[1], s.text);
   head.children[1].hidden = !s.text;
   head.hidden = !s.title && !s.text;
-  put(hint, s.hint);
-  hint.hidden = !s.hint;
+  show(lights, s.lights || [], () => make('li', '', null, '<i></i><b></b><span></span>'), (li, q) => { li.className = q.state; put(li.children[1], { camera: 'Camera', light: 'Light', place: 'Place' }[q.id] || q.id); put(li.lastChild, q.text); });
+  const words = [s.answer, s.hint].filter(Boolean).join('. ').replace(/([!?.])\./g, '$1');
+  put(hint, words);
+  hint.hidden = !words;
   const { a, b, names = [], colors = [], won } = s.score || {};
   show(score, s.score ? [a, b].map((points, id) => ({ id, points })) : [], () => make('div', '', null, '<span></span><b></b>'), (e, q) => {
     e.style.setProperty('--c', css(colors[q.id]) || '');

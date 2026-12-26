@@ -1,9 +1,10 @@
-// The picture itself: the renderer, the picture quality, and on the High level the floor reflection, glow and grading.
+// The picture itself: the renderer, the picture quality, body-shaped shadows on a laptop, and on the High level the floor reflection, glow and film curve.
 import {
   WebGLRenderer, WebGLRenderTarget, Scene, PerspectiveCamera, OrthographicCamera, Mesh, BufferGeometry, BufferAttribute,
   ShaderMaterial, Color, Vector2, PCFShadowMap, HalfFloatType, UnsignedInt101111Type, RGBAFormat, RGBFormat,
   LinearFilter, LinearMipmapLinearFilter, NoBlending, AdditiveBlending,
 } from '../../lib/three/three.module.js';
+import { BodyShade, GRADE } from './look.js';
 
 // Picture heights in pixels, best first. The width follows the screen's shape.
 const RUNGS = { tv: [720, 630, 540], high: [1440, 1080, 900, 720], sharp: [1080, 900, 720, 630, 540] };
@@ -28,13 +29,11 @@ void main() {
 }`;
 const finish = `
 uniform sampler2D tMap; uniform sampler2D tGlow; uniform float uGlow; uniform float uEdge; varying vec2 vUv;
+${GRADE}
 void main() {
   vec3 c = texture2D(tMap, vUv).rgb + texture2D(tGlow, vUv).rgb * uGlow;
   vec2 d = vUv - .5;
-  c *= 1. - uEdge * smoothstep(.12, .62, dot(d, d) * 1.25);
-  c = max(mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, 1.05), 0.);
-  float peak = max(c.r, max(c.g, c.b));
-  c += max(peak - 1., 0.) * .12; // very bright colours lean to white, as in a photo
+  c = grade(c * (1. - uEdge * smoothstep(.12, .62, dot(d, d) * 1.25)));
   gl_FragColor = vec4(min(c, 1.), 1.);
   #include <colorspace_fragment>
   // A little noise hides the steps in dark gradients
@@ -42,10 +41,11 @@ void main() {
 }`;
 
 export class Stage {
-  // sharp: the light version on a laptop, which can draw more pixels than a TV
+  // sharp: the light version on a laptop, which can draw more pixels than a TV. That one is also rich: rounder near players and real body shadows.
   constructor(canvas, { level = 'tv', sharp = false, smooth = true, rung = 0 } = {}) {
     this.level = level;
     this.high = level === 'high';
+    this.rich = sharp && !this.high;
     this.canvas = canvas;
     this.rungs = RUNGS[sharp && !this.high ? 'sharp' : level];
     this.rung = Math.min(rung, this.rungs.length - 1);
@@ -61,9 +61,10 @@ export class Stage {
     renderer.setPixelRatio(1);
     renderer.info.autoReset = false; // a frame is several passes
     const scene = this.scene = new Scene();
-    scene.background = new Color(0x070b22);
+    scene.background = new Color(0x05070a);
     scene.matrixWorldAutoUpdate = false; // done once a frame here, not once a pass
     if (this.high) this.makeHigh(smooth);
+    if (this.rich) this.shade = new BodyShade(); // the venue says which part of the floor it covers
     this.resetSample();
     this.resize();
   }
@@ -128,6 +129,11 @@ export class Stage {
     if (high) renderer.shadowMap.needsUpdate = true;
     const split = cameras.length > 1, w = split ? now.width / 2 : now.width, h = now.height;
     let calls = 0, triangles = 0;
+    if (this.rich) { // counted with the picture, because the light level has a budget
+      this.shade.draw(renderer, scene);
+      calls = info.render.calls;
+      triangles = info.render.triangles;
+    }
     for (let i = 0; i < (split ? 2 : 1); i++) {
       const camera = cameras[i], x = i * w;
       if (camera.aspect !== w / h) {
@@ -193,8 +199,8 @@ export class Stage {
       from = glows[i];
     }
     for (let i = GLOWS - 1; i > 0; i--) this.pass(u, glows[i], glows[i - 1]);
-    f.uniforms.uGlow.value = 0.34 + punch * 0.3;
-    f.uniforms.uEdge.value = 0.42 + punch * 0.35;
+    f.uniforms.uGlow.value = 0.16 + punch * 0.12;
+    f.uniforms.uEdge.value = 0.3 + punch * 0.2;
     this.sheet.material = f;
     renderer.setRenderTarget(null);
     renderer.render(this.sheetScene, this.sheetCamera);
@@ -252,6 +258,9 @@ export class Stage {
     if (this.rung === last) {
       if (this.bad > 1) this.slow = held < Math.min(now.hz === 50 ? 45 : 50, now.hz * 0.93);
       else if (!this.bad) this.slow = false;
+    } else if (this.bad > 1 && this.rich && this.shade.on) {
+      this.shade.on = false; // the shadows go before the sharpness
+      this.resetSample();
     } else if (this.bad > 1) {
       const before = this.height(this.rung);
       while (this.rung < last && this.height(++this.rung) >= before);
@@ -261,8 +270,10 @@ export class Stage {
     }
   }
 
-  // One step fewer pixels, for when the camera's tracker needs more of the computer. true if there was one
+  // Less work for the graphics chip, for when the camera's tracker needs more of it: first without the body shadows, then one step fewer pixels.
+  // true if there was something to give up
   lower(least = 720) {
+    if (this.rich && this.shade.on) { this.shade.on = false; this.resetSample(); return true; }
     if (this.rung >= this.rungs.length - 1 || this.height(this.rung + 1) < least) return false;
     this.rung++;
     this.lowest = this.rung;
@@ -276,6 +287,7 @@ export class Stage {
   // The same canvas can be used again, but smooth edges and the like are fixed for a canvas's life:
   // to change level, start with a new canvas.
   dispose() {
+    if (this.shade) this.shade.dispose();
     if (this.high) {
       for (const t of [this.picture, this.mirror, ...this.glows]) t.dispose();
       for (const m of [this.down, this.up, this.finish]) m.dispose();

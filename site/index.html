@@ -12,18 +12,22 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/game.css">
+<link rel="stylesheet" href="css/flow.css">
 </head>
 <body>
 <main id="app">
   <section id="launch" class="launch" hidden>
-    <h1>Air Sports <b>TV</b></h1>
-    <nav>
-      <button id="play" class="giant blue"><strong>Play on this screen</strong><span>TV, or a laptop plugged into it. Your phone is the camera</span></button>
-      <button id="cast" class="giant"><strong>This device only</strong><span>Its own camera. Show it on the TV by cable. Casting works too, but lags</span></button>
-      <button id="code" class="giant orange"><strong>Enter a code</strong><span>On the phone, if the QR code won't scan</span></button>
-    </nav>
-    <p class="more"><button id="install" class="plain" hidden>Install the game</button><button id="shots" class="plain">Shot test</button><button id="check" class="plain">Screen check</button></p>
-    <p class="version"></p>
+    <div class="f-first">
+      <h1>Air Sports <b>TV</b></h1>
+      <nav>
+        <button id="code" class="giant blue handheld-only"><strong>Join my TV</strong><span>Scan the code on the TV, or type it. This phone is the camera</span></button>
+        <button id="play" class="giant blue screen-only"><strong>Play</strong><span>Your phone is the camera</span></button>
+        <button id="cast" class="giant"><strong>Use this device's camera</strong><span>For a laptop plugged into the TV. Put it straight under the TV</span></button>
+      </nav>
+      <p class="more"><button id="install" class="plain" hidden>Install the game</button><button id="shots" class="plain">Shot test</button><button id="check" class="plain">Screen check</button><button id="enter" class="plain screen-only">Be the camera for another screen</button></p>
+      <p class="version"></p>
+    </div>
+    <aside id="scan" class="f-scan" hidden></aside>
   </section>
   <section id="stopped" class="card stopped" hidden><h2></h2><p></p><p class="fine"></p></section>
 </main>

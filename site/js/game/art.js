@@ -1,5 +1,5 @@
-// Drawn art for the menus: key art for the sport cards, and icons. Also the small page helpers the menu, the HUD and the phone's remote share.
-const TAU = Math.PI * 2, INK = '#060a24';
+// Drawn art for the menus: flat figures for the sport cards, and icons. Also the small page helpers the menu, the HUD and the phone's remote share.
+const TAU = Math.PI * 2;
 
 export function make(tag, name, parent, html) {
   const e = document.createElement(tag);
@@ -70,384 +70,191 @@ const USUAL = { start: 'play', resume: 'play', rematch: 'restart', again: 'resta
 export const iconOf = (q) => icon(q.art) || icon(USUAL[q.id] || q.id);
 export const icon = (name) => (ICONS[name] ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>` : '');
 
-// Key art: strong poses with cartoon shading. Every shape is filled three times, each time moved a little towards the light,
-// which leaves a coloured rim and a shadow on the far side.
+// The figures on the sport cards: flat shapes of grown-up players, on a see-through background. No outlines, no faces, no shine.
+// Where two parts overlap, a thin gap is cut round the one in front, as on the signs of a big sports event.
+const SHIRT = '#f3f6fa', SKIN = '#c3ccd8', NIGHT = '#101928', KIT = '#e8b931', QUIET = 'rgba(255, 255, 255, .09)', GAP = 6;
 
 // A limb: two circles joined by curved sides. A cut limb ends flat, like a sleeve.
 function limb([x1, y1], r1, [x2, y2], r2, swell = 0, cut = false) {
   const p = new Path2D(), a = Math.atan2(y2 - y1, x2 - x1), nx = Math.sin(a), ny = -Math.cos(a), q = Math.PI / 2;
-  const mx = x1 * 0.6 + x2 * 0.4, my = y1 * 0.6 + y2 * 0.4, c = (r1 + r2) / 2 + 2 * swell;
+  const mx = x1 * 0.62 + x2 * 0.38, my = y1 * 0.62 + y2 * 0.38, c = (r1 + r2) / 2 + 2 * swell;
   p.arc(x1, y1, r1, a + q, a - q);
   p.quadraticCurveTo(mx + nx * c, my + ny * c, x2 + nx * r2, y2 + ny * r2);
-  if (cut) p.quadraticCurveTo(x2 + Math.cos(a) * r2 * 0.5, y2 + Math.sin(a) * r2 * 0.5, x2 - nx * r2, y2 - ny * r2);
-  else p.arc(x2, y2, r2, a - q, a + q);
+  if (!cut) p.arc(x2, y2, r2, a - q, a + q);
+  else p.lineTo(x2 - nx * r2, y2 - ny * r2);
   p.quadraticCurveTo(mx - nx * c, my - ny * c, x1 - nx * r1, y1 - ny * r1);
-  p.closePath();
-  return p;
-}
-// A stripe round a limb, from k1 to k2 of the way along it
-function hoop(a, b, k1, k2, r) {
-  const p = new Path2D(), d = Math.atan2(b[1] - a[1], b[0] - a[0]), nx = Math.sin(d) * r, ny = -Math.cos(d) * r, bx = Math.cos(d) * r * 0.5, by = Math.sin(d) * r * 0.5;
-  const s = at(a, b, k1), e = at(a, b, k2);
-  p.moveTo(s[0] + nx, s[1] + ny);
-  p.lineTo(e[0] + nx, e[1] + ny);
-  p.quadraticCurveTo(e[0] + bx, e[1] + by, e[0] - nx, e[1] - ny);
-  p.lineTo(s[0] - nx, s[1] - ny);
-  p.quadraticCurveTo(s[0] + bx, s[1] + by, s[0] + nx, s[1] + ny);
   p.closePath();
   return p;
 }
 const at = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
 const place = (path, [x, y], angle, size = 1, flip = 1) => { const p = new Path2D(); p.addPath(path, new DOMMatrix().translate(x, y).rotate(angle * 360 / TAU).scale(size, size * flip)); return p; };
 
-// parts: [path, [light, base, shade], depth of the shading]. The dark edge goes round the whole group first, so joints don't show.
-function paint(g, rim, parts, edge = 9) {
+// Everything in one group is filled together; the gap goes round the whole group
+function part(g, paths, color = SHIRT, gap = GAP) {
   g.lineJoin = 'round';
-  g.strokeStyle = INK;
-  g.lineWidth = edge;
-  for (const [path] of parts) g.stroke(path);
-  for (const [path, [light, base, shade], deep = 12] of parts) {
-    g.save();
-    g.clip(path);
-    for (const [color, k] of [[rim, 0], [shade, 5], [base, 5 + deep], [light, 5 + deep * 2.4]]) {
-      g.save();
-      g.translate(-k, -k * 0.75);
-      g.fillStyle = color;
-      g.fill(path);
-      g.restore();
-    }
-    g.restore();
-  }
+  g.lineWidth = gap * 2;
+  g.globalCompositeOperation = 'destination-out';
+  for (const p of paths) g.stroke(p);
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = color;
+  for (const p of paths) g.fill(p);
 }
+function behind(g, draw) { g.globalCompositeOperation = 'destination-over'; draw(); g.globalCompositeOperation = 'source-over'; }
 
-const SKIN = [['#ffd9b0', '#f3b887', '#c67d52'], ['#d99a66', '#b97443', '#7e4524'], ['#9c6240', '#7a4527', '#4b2615']];
-const WHITE = ['#ffffff', '#e3e9ff', '#98a5dc'], DARK = ['#4a58b0', '#28327c', '#141a4c'];
+const SHOE = new Path2D('M-17 -15 C-24 -4 -26 12 -22 21 L66 21 C74 21 74 9 64 5 C46 -1 30 -8 17 -19 Z');
+const FACE = new Path2D('M-32 -10 C-32 -56 34 -58 35 -12 C39 3 36 10 34 20 C31 41 16 51 3 49 C-18 46 -32 20 -32 -10 Z'); // looks to the right
+const HAIR = new Path2D('M-31 30 C-48 -10 -40 -62 4 -62 C34 -62 44 -42 39 -24 C26 -30 8 -28 2 -18 C-2 -8 -4 2 -12 6 C-16 14 -20 26 -31 30 Z');
 
-const SHOE = new Path2D('M-22 -26 C-30 -8 -30 8 -24 20 L58 20 C70 20 72 6 60 0 C44 -6 30 -14 20 -28 Z');
-const SOLE = new Path2D('M-27 12 L64 12 C72 14 70 27 58 27 L-22 27 C-30 27 -30 14 -27 12 Z');
-
-function shoe(ankle, angle, flip, tones) {
-  return [[place(SHOE, ankle, angle, 1, flip), tones, 9], [place(SOLE, ankle, angle, 1, flip), WHITE, 4]];
+// A bare arm with a sleeve, and a leg in shorts or in long trousers
+function arm(g, s, e, w, h) {
+  part(g, [limb(s, 23, e, 18, 2), limb(e, 18, w, 12, 4), limb(w, 13, h, 13)], SKIN);
+  part(g, [limb(s, 29, at(s, e, 0.56), 26, 0, true)], SHIRT, 5);
 }
-
-// pose: joints in canvas pixels, [the side on the picture's left, the other side]. look: colours.
-function arm(g, pose, look, i) {
-  const s = pose.shoulder[i], e = pose.elbow[i], w = pose.wrist[i], k = pose.size?.[i] ?? 1;
-  const reach = Math.atan2(w[1] - e[1], w[0] - e[0]), hand = [w[0] + Math.cos(reach) * 17 * k, w[1] + Math.sin(reach) * 17 * k];
-  const glove = look.gloves || look.skin;
-  paint(g, look.rim, [
-    [limb(s, 30, e, 23, 3), look.skin], [limb(e, 24, w, 15 * k, 5), look.skin],
-    [limb(w, 17 * k, hand, 21 * k), glove, 8],
-  ]);
-  if (look.band) paint(g, look.rim, [[hoop(e, w, 0.7, 0.93, 20 * k), look.band, 7]], 6);
-  paint(g, look.rim, [[limb(s, 42, at(s, e, 0.62), 38, 0, true), look.shirt, 13]]);
-  paint(g, look.rim, [[hoop(s, e, 0.52, 0.63, 38.5), look.trim, 8]], 0);
+function leg(g, h, k, a, foot, flip = 1, long = false) {
+  part(g, [limb(h, long ? 44 : 38, k, long ? 32 : 27, 3), limb(k, long ? 32 : 27, a, long ? 24 : 15, long ? 0 : 7)], long ? SHIRT : SKIN);
+  part(g, [place(SHOE, a, foot, 1, flip)], KIT, 5);
+  if (!long) part(g, [limb(h, 45, at(h, k, 0.66), 38, 0, true)], NIGHT, 5);
 }
-
-function leg(g, pose, look, i) {
-  const h = pose.hip[i], k = pose.knee[i], a = pose.ankle[i];
-  if (look.pads) {
-    paint(g, look.rim, [[limb(h, 52, k, 38, 5), look.shorts, 16], [limb(k, 38, a, 27, 3), look.shorts, 12]]);
-    paint(g, look.rim, shoe(a, pose.foot[i][0], pose.foot[i][1], look.shoe));
-    paint(g, look.rim, [[limb(at(k, a, -0.14), 43, at(k, a, 0.86), 33, 3), WHITE, 13]]);
-    paint(g, look.rim, [0.16, 0.4, 0.64].map((q) => [hoop(k, a, q, q + 0.09, 42 - q * 9), look.trim, 6]), 0);
-    return;
-  }
-  paint(g, look.rim, [[limb(h, 46, k, 32, 4), look.skin, 14], [limb(k, 31, a, 17, 9), look.skin, 12]]);
-  paint(g, look.rim, [[limb(a, 20, at(a, k, 0.42), 27, 0, true), WHITE, 9]], 6);
-  paint(g, look.rim, [[hoop(k, a, 0.6, 0.68, 26), look.trim, 5]], 0);
-  paint(g, look.rim, shoe(a, pose.foot[i][0], pose.foot[i][1], look.shoe));
-  paint(g, look.rim, [[limb(h, 57, at(h, k, 0.66), 53, 0, true), look.shorts, 18]]);
-  paint(g, look.rim, [[hoop(h, k, 0.56, 0.665, 53.5), look.trim, 9]], 0);
+function head(g, neck, spot, tilt, hair = true) {
+  part(g, [limb(neck, 21, at(neck, spot, 0.7), 19), place(FACE, spot, tilt)], SKIN);
+  if (hair) part(g, [place(HAIR, spot, tilt)], NIGHT, 0);
 }
-
-function torso(g, pose, look) {
-  const [a, b] = pose.shoulder, [c, d] = pose.hip, n = pose.neck;
-  const p = new Path2D(), wide = 38, hipWide = 42;
-  const lean = Math.atan2((c[1] + d[1] - a[1] - b[1]) / 2, (c[0] + d[0] - a[0] - b[0]) / 2) - Math.PI / 2; // which way down is
-  const side = (q, x, y) => [q[0] + x * Math.cos(lean) - y * Math.sin(lean), q[1] + x * Math.sin(lean) + y * Math.cos(lean)];
-  p.moveTo(...side(n, -26, -4));
-  p.quadraticCurveTo(...side(a, -4, -wide - 6), ...side(a, -wide, 0));
-  p.bezierCurveTo(...side(a, -wide + 8, 70), ...side(c, -hipWide + 14, -80), ...side(c, -hipWide, 26));
-  p.quadraticCurveTo(...at(side(c, 0, 62), side(d, 0, 62), 0.5), ...side(d, hipWide, 26));
-  p.bezierCurveTo(...side(d, hipWide - 14, -80), ...side(b, wide - 8, 70), ...side(b, wide, 0));
-  p.quadraticCurveTo(...side(b, 4, -wide - 6), ...side(n, 26, -4));
+// The shirt, from the neck to the hips
+function trunk(neck, [a, b], [c, d]) {
+  const p = new Path2D(), lean = Math.atan2(c[1] + d[1] - a[1] - b[1], c[0] + d[0] - a[0] - b[0]) - Math.PI / 2;
+  const off = (q, x, y) => [q[0] + x * Math.cos(lean) - y * Math.sin(lean), q[1] + x * Math.sin(lean) + y * Math.cos(lean)];
+  p.moveTo(...off(neck, -14, 0));
+  p.quadraticCurveTo(...off(a, -6, -28), ...off(a, -27, 4));
+  p.bezierCurveTo(...off(a, -14, 90), ...off(c, -22, -90), ...off(c, -40, 6));
+  p.quadraticCurveTo(...at(off(c, 0, 52), off(d, 0, 52), 0.5), ...off(d, 40, 6));
+  p.bezierCurveTo(...off(d, 22, -90), ...off(b, 14, 90), ...off(b, 27, 4));
+  p.quadraticCurveTo(...off(b, 6, -28), ...off(neck, 14, 0));
   p.closePath();
-  paint(g, look.rim, [[p, look.shirt, 24]]);
-  g.save();
-  g.clip(p);
-  const m = at(a, b, 0.5), low = at(c, d, 0.5);
-  g.translate(...at(m, low, 0.42));
-  g.rotate(lean);
-  g.transform(1, 0, -0.18, 1, 0, 0);
-  g.fillStyle = look.trim[1]; // a bold stripe across the chest, and the number
-  g.fillRect(-200, 34, 400, 22);
-  g.fillStyle = look.mark || '#fff';
-  g.globalAlpha = 0.95;
-  g.font = '900 92px system-ui, Roboto, sans-serif';
-  g.textAlign = 'center';
-  g.fillText(look.number, 0, 14);
-  g.restore();
-  // Neck and collar
-  paint(g, look.rim, [[limb(side(n, 0, 8), 25, side(n, 0, -40), 23), look.skin, 14]], 8);
-  g.lineWidth = 11;
-  g.lineCap = 'round';
-  g.strokeStyle = look.trim[1];
-  const v = new Path2D();
-  v.moveTo(...side(n, -29, -6));
-  v.quadraticCurveTo(...side(n, 0, 34), ...side(n, 29, -6));
-  g.stroke(v);
+  return p;
 }
 
-const FACE = new Path2D('M-52 -20 C-54 -66 54 -66 52 -20 C52 20 42 44 20 60 C8 68 -8 68 -20 60 C-42 44 -52 20 -52 -20 Z');
-const HAIR = {
-  short: 'M-60 -6 C-72 -70 -30 -94 8 -88 C50 -86 72 -52 60 -4 L52 -12 C52 -34 40 -44 22 -44 C-4 -40 -30 -38 -46 -40 C-52 -30 -50 -18 -52 -10 Z',
-  spiky: 'M-60 -4 L-74 -38 L-56 -44 L-66 -78 L-34 -72 L-28 -104 L0 -80 L24 -106 L34 -74 L66 -80 L58 -46 L76 -34 L60 -2 L52 -12 C52 -30 42 -38 24 -40 C0 -34 -28 -34 -44 -38 C-52 -28 -50 -18 -52 -8 Z',
-  tied: 'M-60 6 C-74 -66 -30 -92 6 -88 C50 -86 72 -52 60 6 L52 -10 C46 -36 26 -46 4 -48 C-18 -44 -44 -34 -52 -8 Z',
-};
-const TAIL = 'M44 -58 C92 -92 142 -62 150 -4 C154 34 134 62 112 74 C124 34 112 4 86 -14 C70 -26 52 -32 44 -58 Z';
+// A racket from the hand outwards: grip, shaft, frame and strings
+function racket(g, hand, angle, size, color = KIT) {
+  g.save();
+  g.translate(...hand);
+  g.rotate(angle);
+  g.scale(size, size);
+  const frame = new Path2D();
+  frame.ellipse(222, 0, 66, 50, 0, 0, TAU);
+  part(g, [limb([-22, 0], 8, [44, 0], 8), limb([40, 0], 4, [160, 0], 4), frame], color);
+  g.globalCompositeOperation = 'destination-out'; // cut the strings out of the frame
+  g.beginPath(); g.ellipse(222, 0, 57, 41, 0, 0, TAU); g.fill();
+  g.globalCompositeOperation = 'source-over';
+  g.save();
+  g.beginPath(); g.ellipse(222, 0, 57, 41, 0, 0, TAU); g.clip();
+  g.strokeStyle = color; g.globalAlpha = 0.6; g.lineWidth = 2.4;
+  g.beginPath();
+  for (let i = -5; i <= 5; i++) { g.moveTo(222 + i * 12, -50); g.lineTo(222 + i * 12, 50); g.moveTo(160, i * 11); g.lineTo(284, i * 11); }
+  g.stroke();
+  g.restore();
+  g.restore();
+}
 
-// turn: which way the face looks, -1 to 1. mood: 'shout' or 'smile'.
-function head(g, pose, look) {
-  const { at: spot, tilt = 0, turn = 0, mood = 'smile' } = pose.head, t = turn * 15;
-  const put = (d) => place(d instanceof Path2D ? d : new Path2D(d), spot, tilt, 1.12);
-  if (look.hair === 'tied') paint(g, look.rim, [[put(TAIL), look.locks, 14]]);
-  paint(g, look.rim, [[limb([spot[0] - 56, spot[1] + 6], 14, [spot[0] - 56, spot[1] + 14], 11), look.skin, 6], [limb([spot[0] + 56, spot[1] + 6], 14, [spot[0] + 56, spot[1] + 14], 11), look.skin, 6]].slice(turn > 0.4 ? 0 : 0, turn > 0.4 ? 1 : 2));
-  paint(g, look.rim, [[put(FACE), look.skin, 17]]);
+function shuttle(g, spot, angle, size, color = SHIRT) {
   g.save();
   g.translate(...spot);
-  g.rotate(tilt);
-  g.scale(1.12, 1.12);
-  g.lineCap = 'round';
-  for (const s of [-1, 1]) {
-    const x = s * 21 + t, k = 1 - 0.18 * s * turn;
-    g.fillStyle = '#fff';
-    g.beginPath(); g.ellipse(x, -6, 11.5 * k, 12, 0, 0, TAU); g.fill();
-    g.fillStyle = look.eyes || '#2a1a10';
-    g.beginPath(); g.ellipse(x + turn * 4, -5, 7 * k, 9, 0, 0, TAU); g.fill();
-    g.fillStyle = '#fff';
-    g.beginPath(); g.arc(x + turn * 4 - 2.5, -9, 2.6, 0, TAU); g.fill();
-    g.strokeStyle = look.locks[2]; // brows, angled in for determination
-    g.lineWidth = 7;
-    g.beginPath(); g.moveTo(x - s * 11, -20); g.lineTo(x + s * 13, -27); g.stroke();
-  }
-  g.strokeStyle = look.skin[2];
-  g.lineWidth = 5;
-  g.beginPath(); g.moveTo(t * 1.3 + 3, 4); g.quadraticCurveTo(t * 1.5 + 9 * Math.sign(turn || 1), 17, t * 1.3 - 2, 18); g.stroke();
-  const y = mood === 'shout' ? 28 : 30, deep = mood === 'shout' ? 26 : 17; // the mouth
-  g.beginPath(); g.moveTo(t - 21, y); g.quadraticCurveTo(t, y + 4, t + 21, y); g.quadraticCurveTo(t + 16, y + deep, t, y + deep); g.quadraticCurveTo(t - 16, y + deep, t - 21, y); g.closePath();
-  g.fillStyle = '#5a1020'; g.fill();
-  g.save(); g.clip(); g.fillStyle = '#fff'; g.fillRect(t - 22, y - 4, 44, 11); g.fillStyle = '#ff6d78'; g.beginPath(); g.ellipse(t, y + deep, 11, 7, 0, 0, TAU); g.fill(); g.restore();
-  g.restore();
-  if (look.hair !== 'helmet') paint(g, look.rim, [[put(HAIR[look.hair]), look.locks, 14]]);
-  if (look.headband) {
-    const b = new Path2D('M-55 -34 C-30 -50 30 -50 55 -34 L54 -16 C28 -32 -28 -32 -54 -16 Z');
-    paint(g, look.rim, [[put(b), look.headband, 7]], 5);
-  }
-  if (look.hair === 'helmet') helmet(g, put, look);
-}
-
-function helmet(g, put, look) {
-  paint(g, look.rim, [[put('M-64 4 C-80 -96 80 -96 64 4 L52 6 C52 -20 44 -30 30 -32 L-30 -32 C-46 -30 -52 -18 -52 8 Z'), look.shirt, 18]]);
-  paint(g, look.rim, [[put('M-62 -36 C-30 -54 34 -54 62 -36 L76 -20 C40 -34 -40 -34 -74 -18 Z'), look.shirt, 8]], 6);
-  g.strokeStyle = '#dfe6ff'; // the grille
-  g.lineWidth = 5;
-  for (const d of ['M-54 14 C-30 30 30 30 54 14', 'M-52 32 C-30 48 30 48 52 32', 'M-42 50 C-20 66 20 66 42 50', 'M-56 2 C-54 40 -44 56 -30 62', 'M56 2 C54 40 44 56 30 62']) {
-    g.stroke(put(d));
-  }
-}
-
-const glow = (g, x, y, r, color) => {
-  const c = g.createRadialGradient(x, y, 0, x, y, r);
-  c.addColorStop(0, color);
-  c.addColorStop(1, `${color.slice(0, 7)}00`);
-  g.fillStyle = c;
-  g.fillRect(x - r, y - r, r * 2, r * 2);
-};
-
-// A streak that starts wide and hot at the ball and thins out behind it
-function streak(g, from, via, to, width, color) {
-  g.save();
-  g.globalCompositeOperation = 'lighter';
-  for (const [k, c] of [[1, color], [0.45, '#ffffff']]) {
-    const fade = g.createLinearGradient(...from, ...to);
-    fade.addColorStop(0, `${c}00`);
-    fade.addColorStop(1, c);
-    const a = Math.atan2(to[1] - via[1], to[0] - via[0]), nx = -Math.sin(a) * width * k, ny = Math.cos(a) * width * k;
-    g.fillStyle = fade;
-    g.beginPath();
-    g.moveTo(...from);
-    g.quadraticCurveTo(via[0] + nx * 0.6, via[1] + ny * 0.6, to[0] + nx, to[1] + ny);
-    g.lineTo(to[0] - nx, to[1] - ny);
-    g.quadraticCurveTo(via[0] - nx * 0.6, via[1] - ny * 0.6, ...from);
-    g.fill();
-  }
-  g.restore();
-}
-
-function racket(g, hand, angle, size, color) {
-  g.save();
-  g.translate(...hand);
   g.rotate(angle);
   g.scale(size, size);
-  g.lineCap = 'round';
-  for (const [w, c] of [[17, INK], [11, '#2b3687'], [4, '#7f90ee']]) { g.lineWidth = w; g.strokeStyle = c; g.beginPath(); g.moveTo(-24, 0); g.lineTo(34, 0); g.stroke(); } // grip
-  for (const [w, c] of [[11, INK], [6, '#eef2ff']]) { g.lineWidth = w; g.strokeStyle = c; g.beginPath(); g.moveTo(34, 0); g.lineTo(134, 0); g.stroke(); } // shaft
-  g.save();
-  g.beginPath(); g.ellipse(202, 0, 72, 55, 0, 0, TAU); g.clip();
-  g.fillStyle = '#ffffff20'; g.fillRect(120, -60, 160, 120);
-  g.strokeStyle = '#ffffffb0'; g.lineWidth = 1.8;
+  part(g, [new Path2D('M6 -14 L-58 -40 L-50 -20 L-64 -13 L-55 0 L-64 13 L-50 20 L-58 40 L6 14 Z')], color, 4);
+  const cork = new Path2D('M11 -14 L20 -14 A14 14 0 0 1 20 14 L11 14 Z');
+  g.fillStyle = color;
+  g.fill(cork);
+  g.restore();
+}
+
+// Where something came from: a tail that widens towards it
+function tail(g, from, bend, to, width, color) {
+  const a = Math.atan2(to[1] - bend[1], to[0] - bend[0]), nx = -Math.sin(a) * width, ny = Math.cos(a) * width;
+  g.fillStyle = color;
   g.beginPath();
-  for (let i = -6; i <= 6; i++) { g.moveTo(202 + i * 12, -60); g.lineTo(202 + i * 12, 60); g.moveTo(120, i * 11); g.lineTo(284, i * 11); }
-  g.stroke();
-  g.restore();
-  g.shadowColor = color; g.shadowBlur = 34;
-  for (const [w, c] of [[17, color], [17, color], [9, '#ffffff']]) { g.lineWidth = w; g.strokeStyle = c; g.beginPath(); g.ellipse(202, 0, 72, 55, 0, 0, TAU); g.stroke(); g.shadowBlur = 0; }
-  g.restore();
+  g.moveTo(...from);
+  g.quadraticCurveTo(...bend, to[0] + nx, to[1] + ny);
+  g.lineTo(to[0] - nx, to[1] - ny);
+  g.quadraticCurveTo(...bend, ...from);
+  g.fill();
 }
-
-function shuttle(g, [x, y], angle, size) {
-  g.save();
-  g.translate(x, y);
-  g.rotate(angle);
-  g.scale(size, size);
-  const skirt = new Path2D('M10 -17 L-62 -46 C-74 -30 -74 30 -62 46 L10 17 Z');
-  paint(g, '#8fd3ff', [[skirt, WHITE, 8]], 10);
-  g.save();
-  g.clip(skirt);
-  g.strokeStyle = '#7685c6'; g.lineWidth = 3;
-  g.beginPath();
-  for (const k of [-2, -1, 0, 1, 2]) { g.moveTo(10, k * 5); g.lineTo(-72, k * 19); }
-  g.moveTo(-22, -40); g.quadraticCurveTo(-30, 0, -22, 40);
-  g.moveTo(-42, -44); g.quadraticCurveTo(-51, 0, -42, 44);
-  g.stroke();
-  g.restore();
-  paint(g, '#8fd3ff', [[limb([12, 0], 19, [24, 0], 18), WHITE, 7], [limb([4, 0], 18, [9, 0], 19), ['#ff6d78', '#e6324a', '#8e1030'], 5]], 8);
-  g.restore();
-}
-
-function ball(g, [x, y], r) {
-  const p = new Path2D();
-  p.arc(x, y, r, 0, TAU);
-  paint(g, '#ffc48c', [[p, ['#ff7a6b', '#d92b32', '#7d0d20'], r * 0.35]], 9);
-  g.save();
-  g.clip(p);
-  g.strokeStyle = '#fff3e0';
-  for (const [w, dash] of [[r * 0.36, [r * 0.07, r * 0.1]], [r * 0.1, []]]) { // stitches, then the seam
-    g.lineWidth = w;
-    g.setLineDash(dash);
-    g.beginPath(); g.ellipse(x - r * 1.5, y - r * 0.5, r * 1.7, r * 1.9, 0.25, -1, 1.2); g.stroke();
-  }
-  g.restore();
-}
-
-function bat(g, hand, angle, size) {
-  g.save();
-  g.translate(...hand);
-  g.rotate(angle);
-  g.scale(size, size);
-  paint(g, '#8fd3ff', [[limb([-40, 0], 11, [60, 0], 11), ['#ff5d6c', '#c81f3c', '#6e0c22'], 6]], 9);
-  const blade = new Path2D('M52 -13 C64 -30 74 -33 88 -33 L300 -36 C316 -34 320 -20 320 0 C320 20 316 34 300 36 L88 33 C74 33 64 30 52 13 Z');
-  paint(g, '#fff6da', [[blade, ['#ffe9b8', '#edc47e', '#a87335'], 14]], 10);
-  g.save();
-  g.clip(blade);
-  g.fillStyle = '#ff8a1f'; g.transform(1, 0, -0.4, 1, 0, 0); g.fillRect(140, -40, 74, 80);
-  g.fillStyle = '#fff'; g.fillRect(222, -40, 14, 80);
-  g.restore();
-  g.restore();
-}
-
-function stumps(g, x, y, h) {
-  for (const i of [0, 1, 2]) paint(g, '#fff6da', [[limb([x + i * 34, y - h], 10, [x + i * 34 - 4, y], 10), ['#ffeec4', '#f0c86a', '#a87335'], 7]], 9);
-  // the bails fly off
-  paint(g, '#fff6da', [[limb([x - 26, y - h - 48], 8, [x + 14, y - h - 74], 7), ['#ffeec4', '#f0c86a', '#a87335'], 4], [limb([x + 62, y - h - 66], 8, [x + 100, y - h - 46], 7), ['#ffeec4', '#f0c86a', '#a87335'], 4]], 8);
-}
-
-const BLUE = ['#5cc4ff', '#1f8ff0', '#0b4aa8'], ORANGE = ['#ffb35c', '#ff7f14', '#b34700'], VIOLET = ['#c48cff', '#8a46e8', '#4a1c96'], YELLOW = ['#fff3a8', '#ffd93b', '#c98a00'];
+function disc(g, x, y, r) { g.fillStyle = QUIET; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
 
 const DRAW = {
+  // In the air, racket back, the other hand pointing at the shuttle
   badminton(g) {
-    const look = { skin: SKIN[0], shirt: BLUE, trim: YELLOW, shorts: DARK, shoe: YELLOW, band: WHITE, hair: 'spiky', locks: ['#8a5426', '#5e3414', '#371b08'], headband: YELLOW, number: '1', rim: '#7fe0ff' };
-    const pose = {
-      head: { at: [388, 356], tilt: 0.1, turn: 0.55, mood: 'shout' }, neck: [380, 446],
-      shoulder: [[300, 474], [460, 490]], elbow: [[204, 392], [568, 432]], wrist: [[186, 262], [652, 336]],
-      hip: [[342, 644], [416, 648]], knee: [[226, 722], [536, 700]], ankle: [[262, 860], [636, 802]], foot: [[0.9, 1], [1.05, 1]],
-    };
-    g.translate(14, 42);
-    glow(g, 250, 90, 260, '#7fe0ff66');
-    streak(g, [232, 40], [470, 60], [622, 176], 30, '#2aa8ff');
-    arm(g, pose, look, 1);
-    leg(g, pose, look, 1);
-    leg(g, pose, look, 0);
-    torso(g, pose, look);
-    head(g, pose, look);
-    racket(g, [186, 246], -1.16, 0.98, '#2aa8ff');
-    arm(g, pose, look, 0);
-    shuttle(g, [630, 180], 0.72, 0.95);
+    g.save();
+    g.translate(62, 34);
+    const S = [[298, 292], [364, 300]], H = [[352, 486], [392, 488]];
+    leg(g, H[0], [262, 604], [132, 660], 1.9);
+    arm(g, S[0], [192, 240], [206, 136], [213, 110]);
+    racket(g, [213, 106], -2.7, 0.8);
+    part(g, [trunk([330, 266], S, H)]);
+    leg(g, H[1], [488, 572], [452, 706], 0.5);
+    head(g, [332, 268], [352, 194], -0.32);
+    arm(g, S[1], [458, 228], [542, 152], [562, 132]);
+    g.restore();
+    shuttle(g, [708, 118], 2.55, 1.05);
+    behind(g, () => { tail(g, [800, 40], [772, 70], [742, 94], 16, 'rgba(255, 255, 255, .3)'); disc(g, 400, 400, 350); });
   },
+  // A pull shot: feet wide, bat through the ball
   cricket(g) {
-    const look = { skin: SKIN[1], shirt: ORANGE, trim: ['#6fb6ff', '#1c4fc0', '#0e2a78'], shorts: WHITE, shoe: ORANGE, gloves: WHITE, pads: true, hair: 'helmet', locks: ['#3a241a', '#22130c', '#120804'], number: '7', rim: '#ffd9a0' };
-    const pose = {
-      head: { at: [330, 330], tilt: -0.08, turn: -0.5, mood: 'smile' }, neck: [342, 424],
-      shoulder: [[262, 458], [430, 452]], elbow: [[372, 458], [560, 372]], wrist: [[478, 330], [520, 260]],
-      hip: [[312, 632], [396, 634]], knee: [[200, 720], [488, 756]], ankle: [[180, 872], [566, 890]], foot: [[Math.PI - 0.05, -1], [0.12, 1]],
-    };
-    glow(g, 160, 170, 250, '#ffd9a066');
-    stumps(g, 600, 850, 190);
-    streak(g, [420, 560], [180, 420], [118, 190], 38, '#ff8a1f');
-    ball(g, [116, 170], 52);
-    leg(g, pose, look, 1);
-    bat(g, [492, 292], -0.86, 0.9);
-    arm(g, pose, look, 1);
-    leg(g, pose, look, 0);
-    torso(g, pose, look);
-    head(g, pose, look);
-    arm(g, pose, look, 0);
+    g.save();
+    g.translate(-8, 0);
+    const S = [[264, 300], [354, 296]], H = [[288, 486], [342, 486]], hands = [512, 306];
+    const pads = (k, a) => part(g, [limb(at(k, a, -0.12), 35, at(k, a, 0.86), 26, 2)]);
+    part(g, [0, 1, 2].map((i) => limb([44 + i * 32, 560], 6, [44 + i * 32, 770], 6)), KIT);
+    leg(g, H[0], [210, 612], [176, 750], Math.PI, -1, true);
+    pads([210, 612], [176, 750]);
+    leg(g, H[1], [430, 602], [470, 750], 0, 1, true);
+    pads([430, 602], [470, 750]);
+    part(g, [trunk([310, 264], S, H)]);
+    head(g, [312, 268], [328, 194], 0.06, false);
+    part(g, [new Path2D('M282 206 C268 122 378 116 384 184 L414 190 C420 198 414 205 406 205 L338 202 L332 236 L300 238 C290 226 285 218 282 206 Z')], KIT, 5); // the helmet
+    const blade = new Path2D('M60 -9 C68 -24 78 -27 92 -27 L300 -29 C312 -28 316 -16 316 0 C316 16 312 28 300 29 L92 27 C78 27 68 24 60 9 Z');
+    part(g, [place(limb([-26, 0], 9, [70, 0], 9), hands, -0.62), place(blade, hands, -0.62)], KIT);
+    arm(g, S[0], [378, 372], [480, 328], [496, 317]);
+    arm(g, S[1], [448, 352], [510, 306], [524, 296]);
+    part(g, [limb([484, 326], 17, [500, 314], 17), limb([512, 304], 17, [530, 292], 17)], SHIRT, 4); // gloves
+    const ball = new Path2D();
+    ball.arc(706, 356, 27, 0, TAU);
+    part(g, [ball], '#d8433c');
+    g.restore();
+    behind(g, () => { tail(g, [800, 470], [760, 410], [714, 366], 24, 'rgba(255, 255, 255, .3)'); disc(g, 400, 400, 350); });
   },
+  // A knee lift inside the ring of a timer
   workout(g) {
-    const look = { skin: SKIN[2], shirt: VIOLET, trim: ['#8dffd0', '#35e09a', '#128a5a'], shorts: DARK, shoe: ['#8dffd0', '#35e09a', '#128a5a'], band: ['#8dffd0', '#35e09a', '#128a5a'], hair: 'tied', locks: ['#4a2f3a', '#2a1820', '#140a10'], headband: ['#8dffd0', '#35e09a', '#128a5a'], number: '15', rim: '#ff9df0' };
-    const pose = {
-      head: { at: [348, 268], tilt: -0.06, turn: -0.3, mood: 'smile' }, neck: [352, 358],
-      shoulder: [[276, 388], [430, 388]], elbow: [[168, 474], [544, 462]], wrist: [[196, 346], [528, 590]],
-      hip: [[316, 566], [392, 568]], knee: [[216, 602], [424, 722]], ankle: [[256, 756], [446, 878]], foot: [[1.1, 1], [0.2, 1]],
-    };
-    // A heartbeat line and rings of motion behind
-    g.lineJoin = 'round';
-    g.lineCap = 'round';
-    for (const [w, c] of [[34, '#ff6ad522'], [16, '#ff6ad577'], [7, '#ffffff']]) {
-      g.lineWidth = w; g.strokeStyle = c;
-      g.beginPath();
-      [[20, 520], [110, 520], [140, 470], [176, 610], [560, 610], [590, 380], [634, 660], [664, 520], [710, 520]].forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-      g.stroke();
-    }
-    arm(g, pose, look, 1);
-    leg(g, pose, look, 1);
-    torso(g, pose, look);
-    leg(g, pose, look, 0);
-    head(g, pose, look);
-    arm(g, pose, look, 0);
+    const S = [[366, 284], [420, 286]], H = [[368, 480], [402, 482]];
+    arm(g, S[1], [504, 372], [566, 280], [576, 254]);
+    leg(g, H[0], [356, 626], [318, 744], 0.02);
+    part(g, [trunk([394, 252], S, H)]);
+    leg(g, H[1], [552, 448], [548, 592], 0.12);
+    head(g, [398, 256], [412, 180], 0.02);
+    arm(g, S[0], [266, 366], [330, 452], [350, 470]);
+    behind(g, () => {
+      g.lineWidth = 24;
+      g.strokeStyle = KIT; g.beginPath(); g.arc(400, 400, 338, -Math.PI / 2, 0.9); g.stroke();
+      disc(g, 400, 400, 350);
+    });
   },
+  // The way the hand goes, from high to low
   learn(g) {
-    glow(g, 380, 380, 360, '#ffe45c55');
-    racket(g, [150, 830], -1.02, 2.2, '#ffd93b');
-    const arrow = new Path2D(); // the way the hand goes
-    arrow.arc(230, 560, 420, -0.5, 0.5);
-    arrow.lineTo(648, 806);
-    arrow.lineTo(494, 902);
-    arrow.lineTo(470, 716);
-    arrow.lineTo(530, 730);
-    arrow.arc(230, 560, 345, 0.52, -0.5, true);
-    arrow.closePath();
-    paint(g, '#fff6da', [[arrow, YELLOW, 14]], 16);
-    shuttle(g, [560, 180], 0.9, 1.9);
+    racket(g, [150, 730], -1.05, 2.1);
+    const way = new Path2D();
+    way.arc(250, 470, 400, -0.62, 0.36);
+    way.lineTo(690, 634); way.lineTo(560, 736); way.lineTo(498, 562); way.lineTo(560, 584);
+    way.arc(250, 470, 330, 0.36, -0.62, true);
+    way.closePath();
+    part(g, [way]);
+    shuttle(g, [592, 128], 2.6, 1.5);
+    behind(g, () => disc(g, 400, 400, 350));
   },
 };
 
-// A picture for a card, 720 x 940, on a see-through background. Drawn once.
+// A picture for a card, 800 x 800, on a see-through background. Drawn once.
 export function art(name) {
   const c = make('canvas');
-  c.width = 720;
-  c.height = 940;
+  c.width = c.height = 800;
   DRAW[name](c.getContext('2d'));
   return c;
 }

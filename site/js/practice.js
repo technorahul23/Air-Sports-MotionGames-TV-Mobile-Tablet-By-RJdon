@@ -178,7 +178,8 @@ export function draw(g, w, h, { players, view, shots = [], starts = [], now, bar
       g.stroke();
     }
     write(g, view.message, w / 2, h * 0.92, h * 0.085, view.ok ? GOOD : '#fff', w * 0.92, 'center', 2);
-    const note = view.slow || view.note;
+    const poor = (view.lights || []).find((l) => l.state === 'poor'); // it works, but could be better
+    const note = view.slow || view.note || (poor && poor.text);
     if (note) write(g, note, w / 2, h * 0.74, h * 0.042, view.slow ? '#ffb070' : WARM, w * 0.92, 'center', 2); // clear of a message on two lines
     return;
   }
@@ -204,6 +205,12 @@ export function draw(g, w, h, { players, view, shots = [], starts = [], now, bar
     const s = view.test, hand = hands[0] || 'right';
     const part = `${s.type} ${s.phase} ${s.from}`;
     if (shown !== part) { shown = part; since = now; }
+    if (s.quick) { // the lesson is on the big screen, with a coach
+      write(g, s.phase === 'watch' ? s.title : s.right ? 'Yes!' : 'Your turn', w / 2, h * 0.065, h * 0.08, s.right ? GOOD : '#fff', w * 0.92);
+      write(g, s.tip || s.hint, w / 2, h * 0.93, h * 0.05, s.tip ? '#ffb070' : WARM, w * 0.94, 'center', 2);
+      if (s.ring && players[0]) target(g, s.ring, players[0], at, hand);
+      return;
+    }
     if (s.phase === 'watch') { // the example fills the picture
       g.fillStyle = 'rgba(5, 8, 34, .95)';
       g.fillRect(0, 0, w, h);

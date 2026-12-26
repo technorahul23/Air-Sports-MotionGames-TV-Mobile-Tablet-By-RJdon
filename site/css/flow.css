@@ -1,0 +1,120 @@
+/* The way into a game: the first page with its code, getting into place, the lesson on the court, and the phone page.
+   Loaded last. Colours and the typeface come from style.css, the menus' parts from game.css. In .menu and #teach 1em is about 1% of the screen's height. */
+
+/* The first page. A phone and a big screen get different buttons */
+.screen-only, .handheld .handheld-only { display: grid; }
+.handheld-only, .handheld .screen-only { display: none; }
+.more .screen-only { display: inline-block; }
+.handheld .more .screen-only { display: none; }
+.f-first { display: flex; flex-direction: column; align-items: center; gap: inherit; width: 100%; min-width: 0; }
+.f-scan { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6vmin; width: 48vmin; padding: 3vmin; text-align: center; background: #111a29; border-radius: .6vmin; box-shadow: inset 0 .8vmin 0 var(--accent); }
+.f-scan h2 { font-size: 3.4vmin; line-height: 1.1; }
+.f-scan p { font-size: 2.3vmin; line-height: 1.3; }
+.f-note { color: var(--soft); overflow-wrap: anywhere; }
+.f-qr { position: relative; width: 38vmin; height: 38vmin; }
+.f-qr canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; background: #fff; border-radius: .4vmin; }
+.f-tick { position: absolute; inset: 0; display: grid; place-items: center; color: var(--good); }
+.f-tick svg { width: 60%; }
+.f-scan .f-code { font: 700 7vmin/1 var(--type, system-ui); letter-spacing: .18em; margin-right: -.18em; color: var(--accent); }
+.f-scan.ready { box-shadow: inset 0 .8vmin 0 var(--good); }
+.f-scan.ready .f-note { color: var(--ink); font-weight: 600; }
+@media (min-aspect-ratio: 5/4) and (min-height: 481px) {
+  .with-code { flex-direction: row; gap: 6vmin; }
+  .with-code .f-first { align-items: flex-start; gap: 4vmin; width: auto; flex: 1; }
+  .with-code h1 { font-size: 11vmin; }
+  .with-code .more { justify-content: flex-start; }
+}
+
+/* Home: the last game is the big button, so the three cards are a little lower */
+.m-home .m-cards { padding: 4em 0 3.4em; }
+.m-home .m-btn.main b { font-size: 5.6em; }
+
+/* How to play has up to four lines now */
+.m-how .m-steps { gap: 2.8em; }
+.m-how .m-steps span { font-size: 4.5em; line-height: 1.18; }
+
+/* Getting into place: three lights and where the camera belongs, beside the live picture */
+.f-place { flex: 1; min-height: 0; width: 100%; display: flex; gap: 5em; align-items: stretch; justify-content: center; }
+.f-place .m-live { position: relative; margin-bottom: 7em; }
+.f-side { flex: none; min-height: 0; width: 46em; display: flex; flex-direction: column; justify-content: space-between; gap: 2em; text-align: left; margin-bottom: 7em; }
+.f-lights { list-style: none; padding: 0; margin: 0; display: grid; gap: 1.4em; align-content: start; }
+.f-lights li { --c: var(--edge); display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 1.8em; padding: 1.3em 1.8em; background: var(--panel); border-radius: .5em; }
+.f-lights i { grid-row: 1 / 3; width: 4.6em; height: 4.6em; border-radius: 50%; background: var(--c); }
+.f-lights .good { --c: var(--good); }
+.f-lights .poor { --c: var(--accent); }
+.f-lights .bad { --c: var(--bad); }
+.f-lights b { font-size: 3.4em; line-height: 1.1; }
+.f-lights span { font-size: 2.9em; line-height: 1.18; color: var(--soft); }
+.f-lights .bad span, .f-lights .poor span { color: var(--ink); }
+.f-where { display: grid; gap: 1em; padding: 1.4em 1.8em; background: var(--panel); border-radius: .5em; }
+.menu .f-where svg { width: 100%; height: auto; }
+.f-where p { font-size: 2.5em; line-height: 1.25; color: var(--soft); }
+.menu .f-where circle { stroke: none; }
+.f-tv { fill: var(--edge); }
+.menu .f-where .f-eye { fill: var(--accent); }
+.f-who, .menu .f-where circle.f-who { fill: var(--ink); }
+.f-floor { fill: none; stroke: var(--edge); stroke-width: 1.6; }
+.f-sight { fill: none; stroke: var(--accent); stroke-width: .9; stroke-dasharray: 3 2.4; opacity: .7; }
+.f-where text { font: 600 9px var(--type, system-ui); fill: var(--ink); text-anchor: middle; }
+.f-bottom { width: 100%; display: grid; grid-template-columns: 1fr minmax(0, 78em) 1fr; align-items: center; gap: 3em; }
+.f-bottom .m-message { font-size: 5em; line-height: 1.12; }
+.m-place .f-bottom .m-small { position: static; justify-content: flex-end; }
+.f-anyway { display: flex; flex-direction: column; align-items: flex-start; gap: 1.6em; text-align: left; }
+.f-anyway .m-hold { font-size: 2.5em; line-height: 1.15; }
+.f-anyway .m-btn.main { min-width: 0; min-height: 9.6em; }
+.menu .f-anyway .m-btn.main { padding: .8em 4em; }
+.f-anyway .m-btn.main b { font-size: 4.6em; }
+
+/* The lesson. The left third belongs to the words, the rest to the coach and the player */
+.m-lesson { background: linear-gradient(90deg, rgba(8, 13, 23, .9) 22%, rgba(8, 13, 23, 0) 46%); }
+.f-lesson { width: 50em; display: flex; flex-direction: column; align-items: flex-start; gap: 2em; }
+.f-part { padding: .3em .8em; font-size: 2.8em; font-weight: 600; background: var(--plate); border-radius: .15em; }
+.m-lesson h1 { font-size: 9em; }
+.f-lesson .m-text { font-size: 4em; line-height: 1.2; }
+.f-marks { display: flex; gap: 1em; }
+.f-marks i { display: grid; place-items: center; width: 5em; height: 5em; border-radius: 50%; background: var(--plate); color: transparent; }
+.f-marks i svg { font-size: 3.4em; }
+.f-marks i.on { background: var(--good); color: var(--dark); }
+.f-answer { --c: var(--edge); padding: .28em .6em; font-size: 5.4em; font-weight: 700; line-height: 1.1; background: var(--panel); border-radius: .1em; box-shadow: inset .16em 0 0 var(--c); }
+.f-answer.go { --c: var(--accent); color: var(--accent); }
+.f-answer.yes { --c: var(--good); color: var(--good); }
+.f-answer.no { --c: var(--late); color: var(--late); }
+.f-lesson .m-hint { font-size: 3.8em; font-weight: 600; line-height: 1.2; color: var(--ink); }
+.m-lesson .m-foot { justify-content: flex-start; }
+.m-lesson .m-go { margin: 0; align-items: flex-start; }
+.m-lesson .m-btn.main { min-width: 22em; min-height: 8.4em; }
+.menu .m-lesson .m-btn.main { padding: .6em 3.4em; }
+.m-lesson .m-btn.main b { font-size: 4em; }
+.m-lesson .m-hold { font-size: 2.6em; }
+
+/* Words that stand at a place in the lesson's picture */
+#teach { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; font: 700 min(1vh, .6vw)/1 var(--type, system-ui); color: var(--ink); }
+#teach > * { position: absolute; left: 0; top: 0; font-size: 3.4em; font-style: normal; white-space: nowrap; will-change: transform; }
+.t-from, .t-to { padding: .22em .5em; color: var(--dark); background: #ffc933; border-radius: .14em; }
+.t-speed { padding: .22em .6em; background: var(--panel); border-radius: .14em; }
+.t-speed.slow { color: #ffc933; }
+#teach .t-name { font-size: 3em; padding: .2em .6em; color: var(--soft); background: var(--panel); border-radius: .14em; }
+#teach .t-name.you { color: var(--blue); }
+
+@media (max-aspect-ratio: 1/1) { /* a phone held upright */
+  .f-place { flex-direction: column; align-items: center; gap: 3em; }
+  .f-side { width: 100%; margin: 0; }
+  .f-where { display: none; }
+  .f-bottom { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .f-anyway { align-items: center; text-align: center; }
+  .m-lesson { background: linear-gradient(rgba(8, 13, 23, .85) 26%, rgba(8, 13, 23, 0) 45%); }
+  .f-lesson { width: 100%; }
+}
+
+/* The phone page. While it is the game's camera: how it's going, the remote, a small picture, and everything else behind "More" */
+#more > summary { padding: 12px 0; font-size: 1.05em; }
+#more[open] { display: grid; gap: 14px; }
+#more .tools { margin-bottom: 14px; }
+#other { justify-self: start; padding: 6px 0; }
+.playing .picture:not(.big) { width: min(46%, 190px); margin: 0; }
+.waiting .picture:not(.big) { display: none; }
+.r-lights.f-lights { gap: 8px; }
+.r-lights li { padding: 10px 14px; column-gap: 12px; border-radius: 4px; }
+.r-lights i { width: 20px; height: 20px; }
+.r-lights b { font-size: 17px; }
+.r-lights span { font-size: 15px; }

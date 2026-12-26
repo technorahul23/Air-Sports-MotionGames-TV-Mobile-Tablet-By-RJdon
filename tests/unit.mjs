@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { decide, FrameMeter, median } from '../site/js/check.js';
 import { packDot, packPing, packPose, unpack, isNewer, asBuffer, DOT, PING, POSE } from '../site/js/packets.js';
-import { ShotTest, STAGES } from '../site/js/shottest.js';
-import { lesson, loopTime, pathOf, stand } from '../site/js/lesson.js';
+import { ShotTest, STAGES, QuickLesson, LESSON, SHOTS } from '../site/js/shottest.js';
+import { BRISK, lesson, loopTime, pathOf, stand } from '../site/js/lesson.js';
 import { Pipeline } from '../site/js/pipeline.js';
 import { KEY } from '../site/js/body.js';
 import { pose } from './body.mjs';
@@ -34,17 +34,33 @@ assert.equal(unpack(packDot(1, 0, NaN, 0, false)), null);
 assert.equal(unpack(new ArrayBuffer(3)), null);
 assert.equal(unpack(packPing(PING, 99, 1234.5)).clock, 1234.5);
 const points = Array.from({ length: 13 }, (_, i) => ({ x: i / 20 - 0.3, y: 0.4 - i / 20, ok: i % 2 === 0 }));
-const how = { x: -0.734, up: 0.25, crouch: 0.4, lean: -0.31, knees: true, run: 0.75 };
+const how = { x: -0.734, up: 0.25, crouch: 0.4, lean: -0.31, knees: true, run: 0.75, z: -0.412, stir: true };
 const sent = packPose(7, 55.5, [null, points], [{ player: 1, id: 300, at: 44.25 }], [null, how]);
 const back = unpack(sent);
-assert.equal(sent.byteLength, 14 + 62 + 11, 'a player is 13 points and 7 bytes of how the body moves');
+assert.equal(sent.byteLength, 14 + 65 + 11, 'a player is 13 points and 10 bytes of how the body moves');
 assert.deepEqual([back.type, back.seq, back.time, back.players[0], back.starts], [POSE, 7, 55.5, null, [{ player: 1, id: 300, at: 44.25 }]]);
 back.players[1].forEach((q, i) => assert.ok(Math.abs(q.x - points[i].x) < 2e-4 && Math.abs(q.y - points[i].y) < 2e-4 && q.ok === points[i].ok));
 assert.equal(back.bodies[0], null);
 for (const k of Object.keys(how)) assert.ok(Math.abs(back.bodies[1][k] - how[k]) < 0.005, `the body's ${k} arrived as ${back.bodies[1][k]}`);
 const two = unpack(packPose(8, 60, [points, points], [], [{ ...how, run: 0, knees: false }, how]));
 assert.deepEqual([two.bodies[0].knees, two.bodies[0].run, two.bodies[1].knees, two.starts.length, two.players.every(Boolean)], [false, 0, true, 0, true]);
+assert.deepEqual([two.bodies[0].stir, two.bodies[0].z], [true, -0.412]);
 assert.equal(unpack(sent.slice(0, 60)), null, 'cut-off packets are ignored');
+assert.equal(unpack(sent.slice(0, sent.byteLength - 2)), null, 'and so are packets that lost a few bytes');
+// Depth that isn't known stays unknown, and standing at home is not the same as unknown
+for (const z of [null, undefined, NaN]) assert.equal(unpack(packPose(9, 60, [points, null], [], [{ ...how, z }, null])).bodies[0].z, null);
+assert.equal(unpack(packPose(9, 60, [points, null], [], [{ ...how, z: 0, stir: false }, null])).bodies[0].z, 0);
+assert.equal(unpack(packPose(9, 60, [points, null], [], [{ ...how, z: 0, stir: false }, null])).bodies[0].stir, false);
+// The flags' other seven bits are for later: they must not disturb anybody
+const later = new Uint8Array(sent.slice(0));
+later[14 + 64] |= 0xfe;
+assert.equal(unpack(later.buffer).bodies[1].stir, true);
+// A phone and a TV of different versions still understand each other. The old form has 62 bytes a player, no depth and no flags
+const old = packPose(10, 70, [points, points], [{ player: 0, id: 4, at: 60 }], [how, how], false), was = unpack(old);
+assert.equal(old.byteLength, 14 + 2 * 62 + 11);
+assert.deepEqual([was.bodies[0].z, was.bodies[1].stir, was.starts.length, was.bodies[1].knees], [null, false, 1, true]);
+for (const k of ['x', 'up', 'crouch', 'lean', 'run']) assert.ok(Math.abs(was.bodies[1][k] - how[k]) < 0.005, `the old form's ${k} arrived as ${was.bodies[1][k]}`);
+assert.equal(unpack(packPose(11, 70, [null, null], [{ player: 0, id: 4, at: 60 }], [null, null])).starts.length, 1, 'nobody seen, but a swing to repeat');
 
 // The whole shot test on a made-up clock: practice first, then right shots, one miss, one wrong, one late, and a false swing at the end
 const WANT = ['smash', 'clear', 'drive', 'drop', 'smash'];
@@ -162,6 +178,63 @@ for (const type of ['smash', 'clear', 'drive', 'drop']) for (const hand of ['rig
   }
   assert.equal(got.filter((e) => e.at < first).length, 0, `the slow ${type} was read as a swing`);
   assert.deepEqual(got.map((e) => e.type), Array(loops).fill(type), `the ${type} example, ${hand} hand, ${fps} FPS`);
+}
+// The short lesson on the court shows them a little quicker, and a serve as well: any swing serves, so that one only has to be read as one swing
+for (const type of ['serve', 'smash', 'clear', 'drive', 'drop']) for (const hand of ['right', 'left']) for (const fps of [30, 24, 20]) {
+  const pipe = new Pipeline({ hands: [hand] }), got = [], first = loopTime(type, true, BRISK), loops = 5;
+  for (let t = -4000; t < first + loops * loopTime(type, false, BRISK); t += 1000 / fps) {
+    for (const e of pipe.frame(t, [pose({ hand: lesson(type, t, BRISK).hand, side: hand })], 4 / 3, 120).events) if (e.kind === 'shot') got.push(e);
+  }
+  assert.equal(got.filter((e) => e.at < first).length, 0, `the slow ${type} of the short lesson was read as a swing`);
+  assert.deepEqual(got.map((e) => (type === 'serve' ? type : e.type)), Array(loops).fill(type), `the short ${type} example, ${hand} hand, ${fps} FPS`);
+}
+
+// The short lesson. A pupil who does everything right a second after "your turn" is done in under 40 seconds
+{
+  const pupil = (stages, does) => {
+    const q = new QuickLesson(0, stages), news = [];
+    let t = 0, began = 0;
+    for (; q.phase !== 'done'; t += 20) {
+      assert.ok(t < 200000, 'the short lesson never ends');
+      const n = q.tick(t, q.now.type ? pathOf(q.now.type)[0] : null, does.state ? does.state(q, t - began) : { x: 0, z: 0 });
+      if (n === 'try') began = t;
+      if (n) news.push(n);
+      if (q.phase === 'try' && q.now.type && !q.learned) does.swing(q, t, t - began);
+    }
+    return { q, news: news.join(' '), seconds: t / 1000 };
+  };
+  const steps = (q, since) => ({ x: q.now.step === 'right' && q.phase === 'try' && since > 800 ? 0.4 : 0, z: q.phase === 'try' && since > 800 ? { forward: 0.4, back: -0.4 }[q.now.step] || 0 : 0 });
+  const good = pupil(LESSON, { state: steps, swing: (q, t, since) => { if (since % 1800 === 1000) q.shot(q.now.any ? 'drive' : q.now.type, t); } });
+  assert.equal(good.news, 'try stage try stage try stage try right done');
+  assert.ok(good.seconds > 28 && good.seconds < 42, `the short lesson takes ${good.seconds} s`);
+  const all = pupil(SHOTS, { state: steps, swing: (q, t, since) => { if (since % 1800 === 1000) q.shot(q.now.any ? 'clear' : q.now.type, t); } });
+  assert.deepEqual([all.news.match(/right/g).length, all.q.stage], [3, SHOTS.length]);
+  // Nobody is kept: without a single swing it moves on, with hints. And a camera that can't tell the distance leaves out the steps to and from the TV
+  const none = pupil(SHOTS, { state: () => ({ x: 0, z: null }), swing: () => {} });
+  assert.ok(none.news.startsWith('try nudge nudge stage') && none.seconds < 125, `${none.news}, ${none.seconds} s`);
+  assert.equal(none.news.match(/try/g).length, 6);
+
+  const q = new QuickLesson(0, LESSON.slice(1));
+  assert.ok(!q.shot('drive', 1000) && q.view.phase === 'watch', 'a wrong swing while copying the example says nothing');
+  let t = 0;
+  for (; q.phase === 'watch'; t += 20) q.tick(t, [0.5, 0.5]);
+  assert.ok(!q.shot('drive', t + 300), 'the arm going to its place was judged');
+  t += 1100;
+  assert.ok(q.shot('drive', t));
+  assert.deepEqual([q.view.right, q.view.read, q.view.tip, q.view.marks.length], [false, 'drive', 'Start higher, above your shoulder. Swing down', 0]);
+  assert.ok(!q.shot('clear', t + 1000), 'the arm coming back was judged');
+  assert.ok(q.shot('drive', t + 2100), 'a second wrong one gets an answer too');
+  assert.ok(q.shot('smash', t + 2600));
+  assert.deepEqual([q.view.right, q.view.more, q.view.read, q.view.marks.length], [true, true, 'smash', 1]);
+  assert.ok(q.shot('smash', t + 3600) && !q.view.more && !q.shot('drive', t + 3700), 'after two right ones nothing can spoil it');
+  const early = new QuickLesson(0, LESSON.slice(1));
+  early.tick(500, null);
+  assert.ok(early.shot('smash', 900) && early.phase === 'try' && early.right === 1, 'a right one along with the example counts');
+  const blurred = new QuickLesson(0, LESSON.slice(1));
+  blurred.sure = false;
+  for (t = 0; blurred.phase === 'watch'; t += 20) blurred.tick(t, null);
+  assert.ok(blurred.shot('drive', t) && blurred.view.right, 'a camera that is too slow to tell must not say it was wrong');
+  assert.equal(blurred.tick(t + 9000, null), 'stage', 'after a break this part begins again');
 }
 assert.equal(stand([0.5, 0.3]).length, KEY.length);
 for (const [side, wrist, sign] of [['right', 6, -1], ['left', 5, 1]]) assert.deepEqual([stand([0.5, 0.3], side)[wrist].x, stand([0.5, 0.3], side)[wrist].y], [sign * 0.5, 0.3]);

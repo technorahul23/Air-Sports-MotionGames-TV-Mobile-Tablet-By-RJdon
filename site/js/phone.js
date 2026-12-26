@@ -1,22 +1,25 @@
 // Phone page. With a TV it is the camera and the remote. Alone it runs the shot test.
 import { VERSION } from './config.js';
-import { PhoneLink } from './net.js';
+import { PhoneLink, myTv } from './net.js';
 import { Eyes, SLOW, advice } from './eyes.js';
 import { draw } from './practice.js';
 import { cue, crack, say } from './sound.js';
 import { remote } from './game/remote.js';
-import { $, show, keepAwake, HELP } from './ui.js';
+import { $, show, keepAwake, toFirst, HELP } from './ui.js';
 
 const finger = { x: 0.5, y: 0.5, down: false, moved: false };
 const fact = (sel, text) => { if (!finger.down) $(sel).textContent = text; }; // the facts wait while a finger is on the finger test: a longer or shorter one could move it
 let link = null, eyes, audio = null, noEyes = ''; // noEyes: why the camera or the tracking doesn't work, a name in HELP
 const shots = [], starts = [];
 
-export async function startPhone(code) {
+// patient: this phone knows the TV, so it waits for the game to open there
+export async function startPhone(code, { patient = false } = {}) {
   document.body.className = code ? 'phone' : 'phone solo';
   show(`
     <header><b>Air Sports TV</b><span>${code ? `Code ${code}` : 'This device only'}</span></header>
     <p id="status" class="status">Starting the camera…</p>
+    <p id="open" class="fine" hidden>Is it open already? Then choose "Use a phone as the camera" there, or scan the code on it again.</p>
+    <button id="other" class="plain">Back</button>
     <div id="help" class="card help" hidden><h3></h3><p></p><button id="again" class="big blue">Try again</button><button id="skip" class="plain">Connect without the camera</button></div>
     <button id="resume" class="big orange resume" hidden>Tap to resume</button>
     <div id="remote" hidden></div>
@@ -28,17 +31,19 @@ export async function startPhone(code) {
       <label>Player 1 plays with<select id="hand0"><option value="right">Right hand</option><option value="left">Left hand</option></select></label>
       <label id="second" hidden>Player 2 plays with<select id="hand1"><option value="right">Right hand</option><option value="left">Left hand</option></select></label>
     </div>
-    <div class="tools"><button id="dim">Dim screen</button><button id="flip">Switch camera</button><button id="place">Set up again</button><button id="record">Record</button></div>
-    <details id="fingers" class="paired"><summary>Finger test</summary><div id="pad" class="pad"><span>Drag your finger here.<br>The dot on the TV should follow.</span><i></i></div></details>
-    <dl class="facts">
-      <div><dt>Camera</dt><dd id="camera">waiting</dd></div>
-      <div><dt>Tracking</dt><dd id="tracking">loading</dd></div>
-      <div class="paired"><dt>Ping</dt><dd id="ping">–</dd></div>
-      <div class="paired"><dt>Link</dt><dd id="path">–</dd></div>
-    </dl>
     <p id="advice" class="advice" hidden></p>
-    <details id="report" hidden><summary>TV results</summary><pre></pre><button id="copy" class="plain">Copy the TV results</button></details>
-    <p class="fine">Your camera video stays on this device. Recordings hold body points only. Version ${VERSION}</p>
+    <details id="more"><summary>More</summary>
+      <div class="tools"><button id="dim">Dim screen</button><button id="flip">Switch camera</button><button id="place">Set up again</button><button id="record">Record</button></div>
+      <details id="fingers" class="paired"><summary>Finger test</summary><div id="pad" class="pad"><span>Drag your finger here.<br>The dot on the TV should follow.</span><i></i></div></details>
+      <dl class="facts">
+        <div><dt>Camera</dt><dd id="camera">waiting</dd></div>
+        <div><dt>Tracking</dt><dd id="tracking">loading</dd></div>
+        <div class="paired"><dt>Ping</dt><dd id="ping">–</dd></div>
+        <div class="paired"><dt>Link</dt><dd id="path">–</dd></div>
+      </dl>
+      <details id="report" hidden><summary>TV results</summary><pre></pre><button id="copy" class="plain">Copy the TV results</button></details>
+      <p class="fine">Your camera video stays on this device. Recordings hold body points only. Version ${VERSION}</p>
+    </details>
     <button id="dark" class="dark" hidden>Still tracking. Tap to brighten.</button>`);
   eyes = new Eyes($('#video'));
   listen();
@@ -46,7 +51,8 @@ export async function startPhone(code) {
   eyes.load();
 
   if (code) {
-    link = new PhoneLink(code);
+    link = new PhoneLink(code, { patient });
+    wayOut();
     link.on('state', onState).on('stats', onStats).on('slow', (slow) => fact('#path', slow ? 'slow link' : 'checking'))
       .on('problem', (p) => { if (link.state !== 'connected') status(p ? HELP[p].join('. ') : 'Connecting to the TV…'); })
       .on('report', (text) => { $('#report').hidden = false; $('#report pre').textContent = text; })
@@ -56,7 +62,8 @@ export async function startPhone(code) {
     setUpPad();
     watchForLock();
   }
-  $('#skip').addEventListener('click', () => { hideHelp(); $('#camera').textContent = 'off'; $('#fingers').open = true; pair(); });
+  $('#other').addEventListener('click', () => { if (link?.patient) myTv.code = null; toFirst(); });
+  $('#skip').addEventListener('click', () => { hideHelp(); $('#camera').textContent = 'off'; pair(); });
   $('#again').addEventListener('click', () => { hideHelp(); begin(); });
   $('#resume').addEventListener('click', async () => {
     $('#resume').hidden = true;
@@ -66,6 +73,12 @@ export async function startPhone(code) {
     if (eyes.stream && !eyes.filming && await eyes.openCamera() && noEyes !== 'tracker') noEyes = '';
   });
   begin();
+}
+
+// A phone that knows its TV joins by itself, so it needs a way to forget it. Any other one can simply go back
+function wayOut() {
+  $('#other').hidden = link.state === 'connected';
+  $('#other').textContent = link.patient ? 'Another TV, or play on this phone' : 'Back';
 }
 
 // The camera comes first: once it's allowed, Chrome shares the phone's real local address, which helps pairing.
@@ -82,8 +95,8 @@ let started = false;
 function pair() {
   keepAwake();
   if (!link) { status(''); return; }
-  if (link.state === 'connected') { onState('connected'); return; }
-  status('Connecting to the TV…');
+  if (['connected', 'waiting'].includes(link.state)) { onState(link.state); return; }
+  status(link.patient ? `Joining your TV ${link.code}…` : 'Connecting to the TV…');
   if (started) link.resume();
   else { started = true; link.start(); }
 }
@@ -144,9 +157,10 @@ function listen() {
   eyes.on('view', (view) => { if (paired()) link.send({ t: 'view', view }); });
   eyes.on('cue', (kind, words) => { if (paired()) link.send({ t: 'cue', kind, words }); else cue(audio, kind, words); });
   eyes.on('camera', ({ width, height, fps, dim }) => fact('#camera', `${width}×${height}, ${fps} FPS${dim ? ' (add light)' : ''}`));
-  eyes.on('perf', ({ fps, ms, on, dim }) => {
+  eyes.on('perf', (p) => {
+    const { fps, ms, on, dim } = p;
     fact('#tracking', `${fps} FPS, ${ms} ms a frame (${on})${fps < SLOW ? `. Too slow: swings may be missed. ${dim ? 'Turn on more light' : 'Plug in the charger, close other apps, and let a hot device cool'}` : ''}`);
-    if (link) link.send({ t: 'perf', fps, ms, on });
+    if (link) link.send({ t: 'perf', ...p });
   });
   eyes.on('changed', labels);
 }
@@ -206,22 +220,27 @@ function labels() {
   $('#record').textContent = !recorder ? 'Record' : recorder.closed || recorder.name === 'shot-test' ? 'Save recording' : 'Stop and save';
   $('#test').textContent = testing ? 'Stop the shot test' : done ? 'Do the shot test again' : 'Start the shot test';
   if (done) uncover();
+  if (done && recorder) $('#more').open = true; // the button that keeps the recording is in there
   if (done && recorder) status('Test finished. Press Save recording to keep it.', true);
   else if (/^Test finished/.test($('#status').textContent)) status('Recording saved. Look in Downloads.', true);
 }
 
 function onState(state, reason) {
-  eyes.resting = state === 'paused';
+  eyes.resting = state === 'paused' || state === 'waiting';
   $('#resume').hidden = state !== 'paused';
+  $('#open').hidden = state !== 'waiting'; // it may be open and still not want a phone, when the last game there was played with its own camera
+  wayOut();
+  document.body.classList.toggle('waiting', state === 'waiting');
   if (state === 'connected') {
     eyes.lastView = '';
     hideHelp();
-    if (!noEyes) status('Connected to TV: place the phone facing you', true);
+    if (!noEyes) status('Connected to TV: stand the phone facing you, straight under the TV', true);
     else if (noEyes === 'tracker') status(`Connected to TV. ${HELP.tracker.join('. ')}`);
     else { help(noEyes, false); status('Connected to TV as a remote. The camera is off'); }
     blind();
   }
   else if (state === 'connecting') status('Connecting to the TV…');
+  else if (state === 'waiting') { hideHelp(); $('#remote').hidden = true; status('Open the game on the TV. This phone joins by itself'); }
   else if (state === 'retrying') status('Reconnecting…');
   else if (state === 'paused') { uncover(); status('Paused'); }
   else if (state === 'failed') help(reason, false);

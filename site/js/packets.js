@@ -25,12 +25,15 @@ export function packPing(type, time, clock = 0) {
   return v.buffer;
 }
 
-// Body positions: a 14-byte header, then 62 bytes a player (13 points and how the body moves), then 11 bytes for each repeated "swing started".
-const POINTS = KEY.length, BODY = 3 + POINTS * 4, PLAYER = BODY + 7, START = 11;
+// Body positions: a 14-byte header, then 65 bytes a player (13 points and how the body moves), then 11 bytes for each repeated "swing started".
+// Version 1 had 62 bytes: without the depth (Int16, mm towards the camera) and the flags (bit 0: the legs move, the rest is 0 for now).
+// It is still read, and still written to a TV that doesn't say it knows version 2 (see net.js).
+export const POSE_VERSION = 2;
+const POINTS = KEY.length, BODY = 3 + POINTS * 4, OLD = BODY + 7, PLAYER = BODY + 10, START = 11, UNKNOWN = -32768;
 const whole = (n, most) => Math.max(-most, Math.min(most, Math.round(n))) || 0;
-export function packPose(seq, time, players, starts, bodies) {
-  const here = players.map((p, i) => [p, i]).filter(([p]) => p);
-  const v = new DataView(new ArrayBuffer(14 + here.length * PLAYER + starts.length * START));
+export function packPose(seq, time, players, starts, bodies, deep = true) {
+  const here = players.map((p, i) => [p, i]).filter(([p]) => p), size = deep ? PLAYER : OLD;
+  const v = new DataView(new ArrayBuffer(14 + here.length * size + starts.length * START));
   v.setUint8(0, POSE);
   v.setUint16(2, seq);
   v.setFloat64(4, time);
@@ -52,7 +55,11 @@ export function packPose(seq, time, players, starts, bodies) {
       v.setInt8(o + BODY + 5, whole(b.lean * 100, 127));
       v.setUint8(o + BODY + 6, whole(b.run * 127, 127) + (b.knees ? 128 : 0));
     }
-    o += PLAYER;
+    if (deep) {
+      v.setInt16(o + BODY + 7, b && Number.isFinite(b.z) ? whole(b.z * 1000, 32767) : UNKNOWN);
+      v.setUint8(o + BODY + 9, b && b.stir ? 1 : 0);
+    }
+    o += size;
   }
   for (const s of starts) {
     v.setUint8(o, s.player);
@@ -64,17 +71,18 @@ export function packPose(seq, time, players, starts, bodies) {
 }
 
 // Thirty of these a second arrive in the middle of a rally, so the same objects are used every time: copy what must be kept.
-const pool = [0, 1].map(() => ({ points: KEY.map(() => ({ x: 0, y: 0, ok: false })), body: { x: 0, up: 0, crouch: 0, lean: 0, knees: false, run: 0 } }));
+const pool = [0, 1].map(() => ({ points: KEY.map(() => ({ x: 0, y: 0, ok: false })), body: { x: 0, up: 0, crouch: 0, lean: 0, knees: false, run: 0, z: null, stir: false } }));
 const pose = { type: POSE, time: 0, seq: 0, players: [null, null], bodies: [null, null], starts: [] };
 const NO_STARTS = [];
 function unpackPose(v, time) {
   const count = v.getUint8(12), repeats = v.getUint8(13);
-  if (count > 2 || v.byteLength !== 14 + count * PLAYER + repeats * START) return null;
+  const size = count ? (v.byteLength - 14 - repeats * START) / count : PLAYER;
+  if (count > 2 || (size !== PLAYER && size !== OLD) || v.byteLength !== 14 + count * size + repeats * START) return null;
   pose.time = time;
   pose.seq = v.getUint16(2);
   pose.players[0] = pose.players[1] = pose.bodies[0] = pose.bodies[1] = null;
   let o = 14;
-  for (let n = 0; n < count; n++, o += PLAYER) {
+  for (let n = 0; n < count; n++, o += size) {
     const i = v.getUint8(o), bits = v.getUint16(o + 1);
     if (i > 1) return null;
     const { points, body } = pool[i];
@@ -89,6 +97,9 @@ function unpackPose(v, time) {
     body.lean = v.getInt8(o + BODY + 5) / 100;
     body.knees = v.getUint8(o + BODY + 6) > 127;
     body.run = (v.getUint8(o + BODY + 6) & 127) / 127;
+    const z = size === PLAYER ? v.getInt16(o + BODY + 7) : UNKNOWN;
+    body.z = z === UNKNOWN ? null : z / 1000;
+    body.stir = size === PLAYER && (v.getUint8(o + BODY + 9) & 1) === 1;
     pose.players[i] = points;
     pose.bodies[i] = body;
   }

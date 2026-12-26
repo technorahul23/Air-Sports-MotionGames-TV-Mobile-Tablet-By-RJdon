@@ -49,16 +49,15 @@ export class Flight {
   get netted() { return this.over === -2; }
   get time() { return this.t[this.n - 1]; }
 
-  // Plays it slower or faster. Around the point "meet" it slows to "ease" for the player: see badminton.js.
-  pace(rate, meet = -1, ease = 1, before = 0, after = 0) {
+  // Plays it slower or faster. It reaches the point "meet" at full speed. After it, it hangs for a moment (ease = its speed
+  // then, 1 = no change), so that a late swing still finds it.
+  pace(rate, meet = -1, ease = 1, after = 0.2) {
     let t = 0;
     const m = meet * STEP;
     for (let i = 0; i < this.n; i++) {
       this.t[i] = t;
-      const s = i * STEP;
-      let r = rate;
-      if (meet >= 0 && s > m - before && s < m + after) r *= ease + (1 - ease) * Math.max(0, s < m ? (m - s) / before : (s - m) / after) ** 2;
-      t += STEP / r;
+      const past = i * STEP - m;
+      t += STEP / (meet >= 0 && past >= 0 && past < after ? rate * (ease + (1 - ease) * (past / after) ** 2) : rate);
     }
   }
 
@@ -90,26 +89,35 @@ function solve(want, low, high, far) {
 }
 
 // Works out a shot into flight f. from {x, y, z}, to {x, z} on the floor, power 0..1. Returns f.
-export function launch(f, type, from, to, power) {
+// soft: for shots at people. Easier levels get a softer smash and drive and a higher clear and drop, so that the shuttle takes
+// longer to arrive while it still flies at its real speed. { hard: [least, most] m/s, flat: m/s, high: [overhead, from below], loop: degrees, least: s }
+export function launch(f, type, from, to, power, soft = null) {
   let dx = to.x - from.x, dz = to.z - from.z;
   const want = Math.hypot(dx, dz) || 1;
   dx /= want; dz /= want;
-  const lob = (deg) => cast(f, from, dx, dz, solve(want, 2, 130, (s) => reach(from, dx, dz, s, deg * rad)), deg * rad, false);
-  if (type === 'clear') return lob(from.y > 1.5 ? 38 - 8 * power : 50 - 8 * power); // not as high as real ones, so it stays in the picture
+  const lob = (deg) => { // from close to the net it goes up as steeply as it must
+    for (; ; deg += 8) { cast(f, from, dx, dz, solve(want, 2, 130, (s) => reach(from, dx, dz, s, deg * rad)), deg * rad, false); if (!f.netted || deg > 70) return f; }
+  };
+  if (type === 'clear') return lob(soft ? soft.high[from.y > 1.5 ? 0 : 1] : (from.y > 1.5 ? 38 : 50) - 8 * power); // not as high as real ones, so it stays in the picture
   if (type === 'serve') return lob(44);
   if (type === 'low') { lob(24); return f.clears < 0.08 ? lob(38) : f; }
   if (type === 'drop') {
-    for (const deg of DROPS) { if (deg < 25 && from.y < 1.7) continue; lob(deg); if (f.clears > 0.07) break; } // the flattest that still gets over
+    for (const deg of DROPS) { if (deg < (soft ? soft.loop : -9) || (deg < 25 && from.y < 1.7)) continue; lob(deg); if (f.clears > 0.07) break; } // the flattest that still gets over
     return f;
   }
   // Smash and drive: as fast as the power says, at the angle that lands there and clears the net. Slower or deeper if it must be.
-  let speed = type === 'smash' ? 46 + 44 * power : 24 + 20 * power;
+  let speed = type === 'smash' ? (soft ? soft.hard[0] + (soft.hard[1] - soft.hard[0]) * power : 46 + 44 * power) : soft ? soft.flat : 24 + 20 * power;
+  if (soft) { // from close to the net even a soft one would be there in no time: slower still, or in an arc. A smash stays a flat line
+    speed = Math.min(speed, (Math.exp((Math.abs(from.z) + 3.9) * DRAG) - 1) / (DRAG * (type === 'smash' ? Math.min(0.75, 0.75 * soft.least) : 0.76 * soft.least))); // how fast a shuttle may start that takes this long to the middle of the other side
+    if (speed < 13) return lob(Math.max(30, soft.loop));
+  }
   for (let i = 0; i < 12; i++) {
-    const climb = solve(want, -50 * rad, 32 * rad, (c) => reach(from, dx, dz, speed, c));
+    const climb = solve(want, -50 * rad, (soft ? 42 : 32) * rad, (c) => reach(from, dx, dz, speed, c));
+    if (soft && climb > 30 * rad) break;
     cast(f, from, dx, dz, speed, climb, false);
     if (f.clears > (type === 'smash' ? 0.05 : 0.12)) return f;
     speed *= 0.9;
   }
-  return lob(40);
+  return lob(soft ? Math.max(30, soft.loop) : 40);
 }
 const DROPS = [-4, 6, 16, 28, 42, 56, 68];

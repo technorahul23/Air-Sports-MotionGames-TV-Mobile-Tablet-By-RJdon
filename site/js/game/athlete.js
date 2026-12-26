@@ -3,9 +3,9 @@
 // Every frame: a pose is mixed from tracks (athlete-moves.js), the real player's arms and the current swing, then the
 // feet, body, arms and legs are solved from it. All maths is for a right-hander and mirrored at the very end.
 import {
-  BufferAttribute, BufferGeometry, Color, CustomBlending, DetachedBindMode, DoubleSide, Mesh, MeshLambertMaterial,
-  MeshStandardMaterial, Object3D, OneFactor, OneMinusSrcAlphaFactor, ShaderChunk, ShaderMaterial, Skeleton, SkinnedMesh, Sphere, Vector3, Vector4,
+  Color, DetachedBindMode, DoubleSide, CustomBlending, Mesh, Object3D, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Skeleton, SkinnedMesh, Sphere, Vector3, Vector4,
 } from '../../lib/three/three.module.js';
+import { TRAIL, bodyMaterial, glowFragment, glowShape, glowVertex } from './athlete-skin.js';
 import { B, BAT, BONES, FACES, KITS, LEFT, LOOKS, RACKET, buildBody, measure, paintSkin } from './athlete-body.js';
 import { BAT_MOODS, CH, MOODS, MOVES, SIZE, pick, sample } from './athlete-moves.js';
 
@@ -13,10 +13,11 @@ export { addMoves } from './athlete-moves.js';
 export { KITS, LOOKS } from './athlete-body.js';
 
 export const POSE = BONES * 7 + 8; // numbers per saved pose: root 4, face, flash, 2 spare, then 7 per bone
-const TRAIL = 24;                  // points in the swoosh
-const GLOW = 0.42;                 // metres: how far the racket's light reaches
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// How far a shin nobody sees points sideways. It goes on in the line of its thigh when both lean the same way, because the body sways over
+// its feet, and when the legs are wide apart. Standing normally, knees point out a little and shins don't.
+const goesOn = (x, both, down) => both + Math.sign(x - both) * Math.max(0, Math.abs(x - both) - 0.12) * 1.25 * clamp((down - 0.75) / 0.2, 0, 1);
 const hypot = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z); // Math.hypot is slow, and makes garbage every frame
 const ease = (f) => { f = clamp(f, 0, 1); return f * f * (3 - 2 * f); };
 const near = (rate, dt) => 1 - Math.exp(-rate * dt); // share of the way to go this frame
@@ -127,115 +128,6 @@ function aim(p, q, low, joint, up, tx, ty, tz, hx, hy, hz) {
   between(q, joint, up, low, 0.5);
 }
 
-// ---------------------------------------------------------------- looks: materials
-
-const rimLight = `
-  {
-    float edge = 1.0 - saturate( dot( normalize( normal ), normalize( vViewPosition ) ) );
-    outgoingLight += uRim * edge * edge * edge * ( 0.45 + 0.55 * saturate( normal.y + 0.35 ) );
-    outgoingLight = mix( vColor.rgb * uGlow, outgoingLight, vColor.a );
-  }
-`;
-
-function bodyMaterial(map, detail, uniforms) {
-  const high = detail > 1;
-  const m = high ? new MeshStandardMaterial({ map, vertexColors: true, roughness: 0.62, metalness: 0 }) : new MeshLambertMaterial({ map, vertexColors: true });
-  m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nif ( vMapUv.x > 1.5 ) vMapUv.x += uFace;')
-      .replace('#include <common>', '#include <common>\nuniform float uFace;');
-    let f = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uRim;\nuniform float uGlow;')
-      .replace('#include <opaque_fragment>', rimLight + '#include <opaque_fragment>');
-    // Light that reaches a little round the corner looks softer than a hard day and night line
-    if (!high) f = f.replace('#include <lights_lambert_pars_fragment>', ShaderChunk.lights_lambert_pars_fragment.replace('saturate( dot( geometryNormal, directLight.direction ) )', 'saturate( dot( geometryNormal, directLight.direction ) * 0.72 + 0.28 )'));
-    s.fragmentShader = f;
-  };
-  m.customProgramCacheKey = () => 'athlete' + detail;
-  return m;
-}
-
-const glowVertex = `
-  attribute float kind;
-  uniform vec3 uTip, uAxis, uSide;
-  uniform vec4 uBlob[3];
-  uniform vec4 uTrail[${TRAIL}];
-  uniform vec3 uEdge[${TRAIL}];
-  varying vec3 vAt;
-  varying float vKind;
-  void main() {
-    vKind = kind;
-    vAt = position;
-    vec4 view;
-    if ( kind < 0.5 ) view = viewMatrix * vec4( uTip + uSide * position.x + uAxis * position.y, 1.0 );
-    else if ( kind < 1.5 ) view = viewMatrix * vec4( uTip, 1.0 ) + vec4( position.xy, 0.0, 0.0 );
-    else if ( kind < 2.5 ) {
-      int i = int( position.x + 0.5 );
-      vec4 t = uTrail[i];
-      view = viewMatrix * vec4( mix( t.xyz, uEdge[i], position.y ), 1.0 );
-      vAt.z = t.w;
-    } else {
-      vec4 b = uBlob[int( position.z + 0.5 )];
-      view = viewMatrix * vec4( b.x + position.x * b.z, 0.014, b.y + position.y * b.z, 1.0 );
-      vAt.z = b.w;
-    }
-    gl_Position = projectionMatrix * view;
-  }
-`;
-const glowFragment = `
-  uniform vec3 uColor;
-  uniform float uFlash, uBright;
-  varying vec3 vAt;
-  varying float vKind;
-  void main() {
-    vec4 c;
-    if ( vKind < 0.5 ) {
-      vec2 g = vAt.xy / 0.0185, w = fwidth( g );
-      vec2 l = smoothstep( vec2( 0.4 ) - w, vec2( 0.4 ) + w * 0.5, abs( fract( g ) - 0.5 ) );
-      float s = mix( max( l.x, l.y ), 0.36, smoothstep( 0.35, 0.8, max( w.x, w.y ) ) );
-      float a = 0.06 + 0.5 * s + 0.8 * uFlash;
-      c = vec4( mix( uColor, vec3( 1.0 ), 0.55 + 0.45 * uFlash ) * a * ( 1.0 + uFlash * uBright ), min( a, 1.0 ) * 0.8 );
-    } else if ( vKind < 1.5 ) {
-      float r = length( vAt.xy ) / ${GLOW};
-      float a = max( 0.0, 1.0 - r );
-      c = vec4( uColor * a * a * a * ( 0.2 + 0.9 * uFlash ) * uBright, 0.0 );
-    } else if ( vKind < 2.5 ) {
-      float a = vAt.z * vAt.z * smoothstep( 0.0, 0.75, vAt.y ) * ( 1.0 - 0.55 * smoothstep( 0.86, 1.0, vAt.y ) );
-      c = vec4( mix( uColor, vec3( 1.0 ), 0.5 * vAt.z * vAt.y ) * a * 0.85 * uBright, a * 0.12 );
-    } else {
-      float a = max( 0.0, 1.0 - dot( vAt.xy, vAt.xy ) );
-      a *= a * vAt.z;
-      c = vec4( vec3( 0.01, 0.005, 0.05 ) * a, a );
-    }
-    gl_FragColor = c;
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
-// Strings, a glow that always faces the camera, the swoosh ribbon and three soft shadows, in one mesh. Shared by everyone.
-const glowShapes = {};
-function glowShape(racket) {
-  if (glowShapes[racket]) return glowShapes[racket];
-  const pos = [], kind = [], idx = [];
-  const add = (k, points, faces) => { const o = kind.length; for (const q of points) { pos.push(...q); kind.push(k); } for (const f of faces) idx.push(o + f); };
-  const quad = [0, 1, 2, 0, 2, 3], square = (r, z = 0) => [[-r, -r, z], [r, -r, z], [r, r, z], [-r, r, z]];
-  for (let i = 0; i < 3; i++) add(3, square(1, i), quad);
-  if (racket) {
-    const n = 16, rim = Array.from({ length: n }, (_, i) => [Math.cos((i / n) * 6.2832) * RACKET.a, Math.sin((i / n) * 6.2832) * RACKET.b, 0]);
-    add(0, rim, Array.from({ length: n - 2 }, (_, i) => [0, i + 1, i + 2]).flat());
-    add(1, square(GLOW), quad);
-  }
-  const ribbon = [], faces = [];
-  for (let i = 0; i < TRAIL; i++) { ribbon.push([i, 0, 0], [i, 1, 0]); if (i) { const o = i * 2; faces.push(o - 2, o - 1, o, o, o - 1, o + 1); } }
-  add(2, ribbon, faces);
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('kind', new BufferAttribute(new Float32Array(kind), 1));
-  g.setIndex(idx);
-  g.boundingSphere = new Sphere(new Vector3(0, 1.2, 0), 3);
-  return (glowShapes[racket] = g);
-}
-
 // The bones' matrices are filled in by the athlete, so three's own bone objects are not needed.
 class Rig extends Skeleton {
   constructor() { super(new Array(BONES).fill(null)); this.fresh = true; }
@@ -324,6 +216,20 @@ export class Athlete {
     this.tracked = false;
     this.follow = new Float64Array(2);      // how much each arm follows the real one
     this.bend = 0;
+    this.wearing = false;                   // the whole body follows a real one (see Puppet.whole)
+    this.limb = new Float64Array(24);       // its eight limbs, for a right-hander
+    this.limbSeen = new Uint8Array(8);
+    this.guide = new Float64Array(7);       // side, bend, hip, chest, crouch, run, and how much body and legs follow
+    this.worn = 0;                          // the same, but coming and going softly
+    this.sees = 0;                          // of the real legs: 0 nothing, 1 the knees, 2 the ankles too
+    this.leg = 0;                           // 1 = the feet stand where the real ones do, 0 = they step by themselves
+    this.saw = 0;                           // what the last picture saw of them, and seconds since that changed
+    this.legFor = 1;
+    this.jog = 0;
+    this.stance = { hip: this.stand, z: 0, feet: [0, 1].map(() => ({ x: 0, y: 0, z: 0, up: 0, rise: 0, yaw: 0, down: true, go: false })) };
+    this.lift = 0;                          // the bat: 0 in guard, 1 in the backlift
+    this.stride = 0;                        // a batter's feet, 0..1 of the way into the stroke
+    this.again = 1;                         // 0..1 through a change of the follow-through
     this.tip3 = new Float64Array([0, 1, 0]);
 
     this.move = null;                       // the swing's track
@@ -375,8 +281,56 @@ export class Athlete {
     this.seen[1] = b && b.ok ? 1 : 0;
     if (this.seen[0]) { r[0] = a.ex * m; r[1] = a.ey; r[2] = a.wx * m; r[3] = a.wy; }
     if (this.seen[1]) { r[4] = b.ex * m; r[5] = b.ey; r[6] = b.wx * m; r[7] = b.wy; }
+    // A batter stands side-on, so one arm hides the other. Both hands hold the bat: the one that is seen shows where the other one is
+    if (this.gear === 'bat' && !this.seen[0] && this.seen[1] && track.sx !== undefined) {
+      this.seen[0] = 1;
+      r[2] = r[6] + track.sx; r[3] = r[7] + track.sy * m;
+      r[0] = r[2] * 0.5 + 0.08; r[1] = r[3] * 0.5 - 0.1;
+    }
     r[8] = (track.lean || 0) * m;
     r[9] = track.crouch || 0;
+  }
+
+  // Wears a real player's whole body, from Puppet.whole(), or null to be itself again. share: how much the body and the legs
+  // follow, 0..1; the arms always do. The numbers are copied. Put the athlete at y = track.up, or it never jumps.
+  whole(track, share = 1) {
+    this.wearing = !!track;
+    if (!track) return;
+    const { limb, limbSeen, m, guide: r } = this, { seg, ok } = track;
+    for (let i = 0; i < 8; i++) {
+      const from = (m > 0 ? i : i ^ 2) * 3, o = i * 3;
+      limbSeen[i] = ok[from / 3];
+      limb[o] = seg[from] * m; limb[o + 1] = seg[from + 1]; limb[o + 2] = seg[from + 2];
+    }
+    r[0] = track.side * m; r[1] = track.bend; r[2] = track.hip * m; r[3] = track.chest * m; r[4] = track.crouch; r[5] = track.run; r[6] = share;
+    this.sees = track.legs;
+  }
+
+  // The arm with the racket or the bat follows a real one right now
+  get copying() { return this.follow[0] > 0.5; }
+
+  // A batter widens the stance while the ball comes, 0..1, so that the feet are nearly in place when the stroke starts
+  brace(f) { this.stride = clamp(f, 0, 1); }
+
+  // After the hit the kind of shot can turn out to be another one: change over to its follow-through. Only when both strokes meet the
+  // ball in nearly the same way, or the arms would jump. Returns whether it did.
+  restyle(kind) {
+    if (!this.move || !this.hit) return false;
+    this.toLocal(this.from[0], this.from[2]);
+    const s = this.size.s, move = MOVES[this.pointed ? pick(kind, spot[0] / s, (this.from[1] - this.y * 0.5) / s) : kind];
+    if (!move || move === this.move || move.loop) return false;
+    sample(move, 0, swingPose);
+    for (let c = 0; c < SIZE; c++) if (!move.used[c]) swingPose[c] = this.contact[c];
+    const c = this.contact, h = CH.hand, a = CH.axis, off = CH.both;
+    const apart = hypot(swingPose[h] - c[h], swingPose[h + 1] - c[h + 1], swingPose[h + 2] - c[h + 2]);
+    const same = (swingPose[a] * c[a] + swingPose[a + 1] * c[a + 1] + swingPose[a + 2] * c[a + 2]) / ((hypot(swingPose[a], swingPose[a + 1], swingPose[a + 2]) * hypot(c[a], c[a + 1], c[a + 2])) || 1);
+    if (apart > 0.35 || same < 0.75 || Math.abs(swingPose[off] - c[off]) > 0.5) return false;
+    // What differs right now melts away while the new one goes on: holding the old pose instead would stop a fast arm for a moment
+    sample(move, this.t, swingPose);
+    for (let i = 0; i < SIZE; i++) this.frozen[i] = move.used[i] && i !== CH.mood ? this.pose[i] - swingPose[i] : 0;
+    this.again = 0;
+    this.move = move;
+    return true;
   }
 
   // kind: 'smash' 'clear' 'drive' 'drop' 'serve', or the name of any track in MOVES. at and now in seconds.
@@ -441,8 +395,10 @@ export class Athlete {
       const f = ease(this.fade), old = this.before;
       for (let c = 0; c < SIZE; c++) if (c !== CH.mood) s[c] = old[c] + (s[c] - old[c]) * f;
     }
+    if (this.wearing || this.worn > 0) this.followBody(dt, s); else this.leg = 0;
     this.followArms(dt, s);
-    this.runArms(dt, s);
+    if (this.worn < 0.5) this.runArms(dt, s);
+    if (this.stride) { s[CH.width] += 1.3 * this.stride; s[CH.crouch] += 0.14 * this.stride; s[CH.stepL] += 0.12 * this.stride; }
     const swing = this.swingPose(dt, now, s);
     this.bodyAndLegs(dt, s, swing);
     this.armsAndHead(dt, s, swing);
@@ -490,39 +446,50 @@ export class Athlete {
     spot[2] = x * s + z * c;
   }
 
-  // The real player's arms, with depth filled in: a shortened arm points forward
+  // The real player's arms. Seen from the front they have no depth, so it is filled in: an arm that looks short points forward
   followArms(dt, s) {
-    const r = this.real, t = this.track, unit = (this.size.upper + this.size.fore) / this.arm;
+    const r = this.real, t = this.track, unit = (this.size.upper + this.size.fore) / this.arm, bat = this.gear === 'bat', { limb, wearing } = this;
     const a = this.size.upper / this.arm, b = this.size.fore / this.arm, g = this.size.grip / this.arm;
-    const soft = near(42, dt), slow = near(13, dt);
+    const soft = near(70, dt), slow = near(20, dt);
     for (let i = 0; i < 2; i++) {
-      const on = this.tracked && this.seen[i], o = i * 4, k = i * 6;
+      const on = wearing ? this.limbSeen[i * 2] && this.limbSeen[i * 2 + 1] : this.tracked && this.seen[i], o = i * 4, k = i * 6, u = i * 6;
       this.follow[i] = clamp(this.follow[i] + (on ? dt / 0.16 : -dt / 0.3), 0, 1);
       if (on) {
         const side = i ? -1 : 1;
-        let ex = r[o] * unit, ey = r[o + 1] * unit, wx = r[o + 2] * unit, wy = r[o + 3] * unit;
-        let l = hypot(ex, ey);
-        if (l > a) { ex *= a / l; ey *= a / l; l = a; }
-        const ez = -Math.sqrt(Math.max(0, (a * 0.96) ** 2 - l * l));
-        let fx = wx - ex, fy = wy - ey;
-        l = hypot(fx, fy);
-        if (l > b) { fx *= b / l; fy *= b / l; l = b; }
-        let fz = -Math.sqrt(Math.max(0, (b * 0.96) ** 2 - l * l));
+        let ex, ey, ez, fx, fy, fz;
+        if (wearing) { // the puppet has done the depth and the smoothing
+          ex = limb[u] * a; ey = limb[u + 1] * a; ez = limb[u + 2] * a;
+          fx = limb[u + 3] * b; fy = limb[u + 4] * b; fz = limb[u + 5] * b;
+        } else {
+          ex = r[o] * unit; ey = r[o + 1] * unit;
+          fx = r[o + 2] * unit - ex; fy = r[o + 3] * unit - ey;
+          let l = hypot(ex, ey);
+          if (l > a) { ex *= a / l; ey *= a / l; l = a; }
+          ez = -Math.sqrt(Math.max(0, (a * 0.96) ** 2 - l * l)) * ease((1 - l / a - 0.05) / 0.25); // a relaxed arm is never quite straight: that isn't pointing forward
+          l = hypot(fx, fy);
+          if (l > b) { fx *= b / l; fy *= b / l; l = b; }
+          fz = -Math.sqrt(Math.max(0, (b * 0.96) ** 2 - l * l)) * ease((1 - l / b - 0.05) / 0.25);
+        }
         const long = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
         let x = ex + fx * (1 + g / long), y = ey + fy * (1 + g / long), z = ez + fz * (1 + g / long);
-        // Never through the chest or the head
-        const inX = x * side + 0.32, chest = clamp(1 - Math.abs(inX) / 0.42, 0, 1) * (y < 0.1 ? 1 : 0);
-        if (chest > 0) z = Math.min(z, -0.36 * Math.min(1, chest * 3));
-        const hx = x + side * 0.32, hy = y - 0.46, head = hypot(hx, hy);
-        if (head < 0.42) z = Math.min(z, -Math.sqrt(0.42 * 0.42 - head * head) - 0.05);
-        const fresh = this.follow[i] < 0.02 ? 1 : soft, depth = this.follow[i] < 0.02 ? 1 : slow;
+        if (bat) { // the hands go past the body: a little in front in guard, a little behind in the backlift
+          const up = clamp((y + 0.64) / 0.55, 0, 1), most = Math.sqrt(Math.max(0, 0.94 - x * x - y * y));
+          z = clamp(-0.16 + up * 0.3, -most, most);
+        } else {
+          // Never through the chest or the head
+          const inX = x * side + 0.32, chest = clamp((0.36 - Math.abs(inX)) / 0.14, 0, 1) * clamp((0.25 - y) / 0.2, 0, 1);
+          if (chest > 0) z = Math.min(z, -0.36 * chest);
+          const hx = x + side * 0.32, hy = y - 0.4, head = hypot(hx, hy);
+          if (head < 0.3) z = Math.min(z, -Math.sqrt(0.09 - head * head) - 0.05);
+        }
+        const start = this.follow[i] * 0.16 <= dt * 1.01, fresh = start || wearing ? 1 : soft, depth = start ? 1 : slow;
         t[k] += (x - t[k]) * fresh; t[k + 1] += (y - t[k + 1]) * fresh; t[k + 2] += (z - t[k + 2]) * depth;
         // The elbow points from the shoulder-to-hand line towards the real elbow; straight arms borrow a natural direction
         const px = ex + side * 0.12, py = ey - 0.1, pz = ez + 0.12;
         t[k + 3] += (px - t[k + 3]) * fresh; t[k + 4] += (py - t[k + 4]) * fresh; t[k + 5] += (pz - t[k + 5]) * depth;
-        if (!i) {
-          const c = this.tip3, n = near(26, dt);
-          let ax = fx / b * 0.85, ay = fy / b * 0.85 + 0.42, az = fz / b * 0.7 - 0.3;
+        if (!i && !bat) {
+          const c = this.tip3, n = near(45, dt);
+          let ax = fx / b * 0.7, ay = fy / b * 0.72 + 0.55, az = fz / b * 0.7 - 0.42; // the wrist holds the racket's head up and forward
           const q = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
           ax /= q; ay /= q; az /= q;
           c[0] += (ax - c[0]) * n; c[1] += (ay - c[1]) * n; c[2] += (az - c[2]) * n;
@@ -532,16 +499,109 @@ export class Athlete {
       if (!w) continue;
       const h = i ? CH.off : CH.hand, e = i ? CH.offElbow : CH.elbow;
       for (let c = 0; c < 3; c++) { s[h + c] += (t[k + c] - s[h + c]) * w; s[e + c] += (t[k + 3 + c] * 2 - s[e + c]) * w; }
-      if (!i) {
+      if (i) continue;
+      if (bat) this.holdBat(dt, s, w);
+      else {
         for (let c = 0; c < 3; c++) s[CH.axis + c] += (this.tip3[c] - s[CH.axis + c]) * w;
         s[CH.face] += (0.25 - s[CH.face]) * w; s[CH.face + 1] += (0.1 - s[CH.face + 1]) * w; s[CH.face + 2] += (-0.95 - s[CH.face + 2]) * w;
-        s[CH.chest] += (clamp(-t[0] * 0.4 + 0.08, -0.4, 0.4) - s[CH.chest]) * w; // the chest turns with the racket arm
+        if (!wearing) s[CH.chest] += (clamp(-t[0] * 0.4 + 0.08, -0.4, 0.4) - s[CH.chest]) * w; // the chest turns with the racket arm
       }
     }
+    if (wearing || this.worn > 0) return;
     const w = Math.max(this.follow[0], this.follow[1]);
-    this.bend += ((this.tracked ? r[9] : 0) - this.bend) * near(14, dt);
+    this.bend += ((this.tracked ? r[9] : 0) - this.bend) * near(20, dt);
     s[CH.side] += r[8] * 0.8 * w;
     s[CH.crouch] = Math.max(s[CH.crouch], Math.min(1, 0.3 + this.bend * 0.7) * w);
+  }
+
+  // The camera sees the hands but not the bat. Low hands hold it down and back in guard, high hands up and back in the backlift.
+  // It lags a little behind the hands, as something heavy does.
+  holdBat(dt, s, w) {
+    const h = clamp((this.track[1] + 0.64) / 0.55, 0, 1);
+    this.lift += (h - this.lift) * (this.follow[0] < 0.2 ? 1 : near(16, dt));
+    const f = this.lift, turn = -0.94 + 2.07 * f;
+    s[CH.axis] += (0.1 - s[CH.axis]) * w; s[CH.axis + 1] += (Math.sin(turn) - s[CH.axis + 1]) * w; s[CH.axis + 2] += (Math.cos(turn) - s[CH.axis + 2]) * w;
+    s[CH.face] += (0.1 + 0.45 * f - s[CH.face]) * w; s[CH.face + 1] += (-0.5 + f - s[CH.face + 1]) * w; s[CH.face + 2] += (-0.85 + 0.35 * f - s[CH.face + 2]) * w;
+  }
+
+  // The real player's back and legs, see whole()
+  followBody(dt, s) {
+    const { limb, guide: r, stance, size } = this, k = size.s;
+    this.worn = clamp(this.worn + (this.wearing ? dt / 0.2 : -dt / 0.3), 0, 1);
+    const w = ease(this.worn) * r[6], keep = 1 - w;
+    const sees = this.wearing && r[6] > 0.5 ? this.sees : 0;
+    if (sees !== this.saw) { this.saw = sees; this.legFor = 0; }
+    this.leg = sees ? 1 : 0;
+    this.legFor += dt;
+    // The spine passes on 88% of these two
+    s[CH.fwd] = s[CH.fwd] * keep + 1.14 * r[1] * w; s[CH.side] = s[CH.side] * keep + 1.2 * r[0] * w;
+    s[CH.hip] = s[CH.hip] * keep + r[2] * w; s[CH.chest] = s[CH.chest] * keep + r[3] * w;
+    s[CH.turn] *= keep; s[CH.sway] *= keep; s[CH.sway + 1] *= keep; s[CH.lift] *= keep; s[CH.hop] *= keep; s[CH.heel] *= keep; s[CH.kneeR] *= keep; s[CH.kneeL] *= keep;
+    s[CH.headTurn] *= keep; s[CH.tilt] *= keep; s[CH.nod] *= keep;
+    let low = 0.04 * ease(r[4] / 0.1) + 0.28 * r[4]; // metres, see TUNING.crouch in ../motion.js
+    if (!sees) { // no knees in the picture: bend as deep as the hips say, and jog when the body bounces
+      s[CH.crouch] = s[CH.crouch] * keep + Math.max(0.03, low / 0.25) * w;
+      this.jog += dt * Math.PI * 3 * r[5];
+      const up = r[5] > 0.1 ? Math.sin(this.jog) * 0.2 * ease(r[5] * 2) * w : 0;
+      s[CH.kneeR] += Math.max(0, up); s[CH.kneeL] += Math.max(0, -up);
+      stance.z -= stance.z * near(12, dt);
+      s[CH.sway + 1] += stance.z * w;
+      return;
+    }
+    const LT = size.thigh, LS = size.shin, all = LT + LS;
+    let hipY = 0, both = 0;
+    if (sees === 1) {
+      // The normal case, because a camera near the TV rarely sees the feet. How high the hips are says how much the shins fold.
+      // The steeper thigh says it too: sideways its shin goes on in the same line, and it leans forward a little when the thigh does,
+      // but never far, or people would fall over
+      const o = limb[13] < limb[19] ? 12 : 18, front = Math.max(limb[13], limb[19]);
+      // One thigh up and the hips down is a lunge, and no knee lift: then the front foot is on the floor, under its knee
+      low = Math.max(low, (LT * (1 + front) + 0.02) * ease((r[4] - 0.05) / 0.35));
+      both = ((limb[12] + limb[18]) / 2) * clamp((-front - 0.85) / 0.1, 0, 1);
+      const lean = Math.min(0.6, 0.75 * Math.abs(limb[o + 2])), out = goesOn(limb[o], both, -limb[o + 1]);
+      hipY = Math.min(LT * clamp(-limb[o + 1], 0, 1) + LS * Math.sqrt(1 - lean * lean - out * out), 0.985 * all - (low * all) / 0.86);
+    }
+    for (let i = 0; i < 2; i++) {
+      const o = 12 + i * 6, f = stance.feet[i], tx = limb[o], ty = limb[o + 1], tz = limb[o + 2];
+      let sx = limb[o + 3], sy = limb[o + 4], sz = limb[o + 5];
+      if (sees === 1) {
+        const need = (hipY + ty * LT) / LS; // how much of the shin fits between the knee and the floor
+        if (need >= 1.08) { sx = 0; sy = -0.97; sz = 0.24; } // more than all of it: this foot is in the air
+        else {
+          sy = -clamp(need, -0.2, 1);
+          const rest = 1 - sy * sy, most = Math.sqrt(rest);
+          sx = clamp(goesOn(tx, both, -ty), -most, most);
+          sz = Math.sqrt(Math.max(0, rest - sx * sx)) * ease((1 - need) / 0.12); // a nearly straight leg stands under the hips
+        }
+      }
+      f.x = tx * LT + sx * LS; f.y = ty * LT + sy * LS; f.z = tz * LT + sz * LS;
+      f.yaw = clamp(Math.atan2(-tx, 0.9 - tz) * 0.8, -0.4, 0.4) - (i ? -1 : 1) * 0.08; // toes point nearly the way of the knee
+    }
+    const long = Math.max(-stance.feet[0].y, -stance.feet[1].y); // the leg that carries them
+    let z = 0, n = 0;
+    for (let i = 0; i < 2; i++) {
+      const f = stance.feet[i], high = long + f.y;
+      f.down = high < (f.down ? 0.12 : 0.07) * k; // the farther foot looks a little higher in the picture
+      f.up = f.down ? 0 : high;
+      f.x += (i ? -1 : 1) * size.hx;
+      if (f.down) { z += f.z; n++; }
+    }
+    stance.hip = long + size.ankle + 0.045 * k; // the hip bone is a little above the legs' joints
+    stance.z += (clamp(n ? -z / n : 0, -0.45, 0.45) - stance.z) * near(12, dt); // sitting back in a squat
+    s[CH.sway + 1] += stance.z * w;
+  }
+
+  // A foot where the real one is. On the floor it stays put until the real one is clearly somewhere else: feet don't slide
+  realFoot(i, dt, jump) {
+    const f = this.feet[i], r = this.stance.feet[i], x = r.x, z = r.z + this.stance.z;
+    const wx = this.x + this.m * x * this.cos + z * this.sin, wz = this.z - this.m * x * this.sin + z * this.cos, off = hypot(wx - f.x, wz - f.z);
+    if (r.down) r.go = off > (r.go ? 0.015 : 0.045); else r.go = true;
+    if (r.go) { const n = near(22, dt); f.x += (wx - f.x) * n; f.z += (wz - f.z) * n; f.yaw += angle(this.yaw + this.m * r.yaw - f.yaw) * near(12, dt); }
+    r.rise += (r.up + (r.down && r.go ? Math.min(0.06, off * 0.3) : 0) - r.rise) * near(30, dt);
+    f.up = r.rise + jump; // hips and feet leave the floor together
+    f.pitch += ((r.down ? 0 : Math.min(0.6, r.up * 2.5)) - f.pitch) * near(20, dt);
+    f.u = 1;
+    f.air = false;
   }
 
   // Running: opposite arm and leg, and leaning into the movement
@@ -582,6 +642,11 @@ export class Athlete {
     }
     sample(move, t, swingPose);
     for (let c = 0; c < SIZE; c++) if (move.used[c]) s[c] = c === CH.mood ? (w > 0.5 ? swingPose[c] : s[c]) : s[c] + (swingPose[c] - s[c]) * w;
+    if (e.again < 1) { // another follow-through: see restyle()
+      e.again = Math.min(1, e.again + dt / 0.12);
+      const f = 1 - ease(e.again);
+      for (let c = 0; c < SIZE; c++) s[c] += e.frozen[c] * f;
+    }
     if (!e.pointed) return 0;
     const early = Math.max(-0.3, e.start - e.at);
     const reachOut = t < 0 ? ease(1 - t / Math.min(-0.016, early)) : 1 - ease((t - 0.07) / 0.4);
@@ -639,7 +704,7 @@ export class Athlete {
     e.lungeFoot = e.gear === 'bat' || (over && mx < -0.1 && -mx > Math.abs(mz)) ? 1 : 0; // a batter steps with the front foot
   }
 
-  hipHeight(s) { return this.stand - (0.012 + s[CH.crouch] * 0.25) * this.size.s + s[CH.lift] * this.size.s; }
+  hipHeight(s) { return this.leg ? this.stance.hip : this.stand - (0.012 + s[CH.crouch] * 0.25) * this.size.s + s[CH.lift] * this.size.s; }
 
   // Hips (already placed) up to the neck
   spine(s, p, q) {
@@ -685,6 +750,7 @@ export class Athlete {
   }
 
   step(i, dt, jump, s) {
+    if (this.leg) { this.realFoot(i, dt, jump); return; }
     const f = this.feet[i], other = this.feet[1 - i], k = this.size.s, h = this.home;
     this.homeOf(i, s);
     if (jump > 0.03 * k) { // in the air: legs trail behind the body
@@ -756,15 +822,16 @@ export class Athlete {
     // Landing: the knees give way and come back
     const fall = this.wasJump > 0.03 && jump <= 0.03 ? Math.min(2.6, (this.wasJump - jump) / Math.max(0.004, dt)) : 0;
     this.wasJump = jump;
-    if (fall) this.landV = Math.max(this.landV, 0.55 + fall * 0.45);
+    if (this.leg) this.landV = 0; // real knees give way by themselves
+    else if (fall) this.landV = Math.max(this.landV, 0.55 + fall * 0.45);
     for (let n = Math.ceil(dt / 0.02), d = dt / n; n > 0; n--) { // small steps, or slow pictures would blow the spring up
       this.landV += (-this.land * 260 - this.landV * 24) * d;
       this.land = Math.max(0, this.land + this.landV * d);
     }
 
-    // The ready bounce lives in the knees and heels. It stops when the feet have work to do.
+    // The ready bounce lives in the knees, very small. It stops when the feet have work to do.
     const still = 1 - ease((this.pace - 0.5) / 1.2), beat = Math.sin(this.now * 11.5 * this.speed + this.seed * 20);
-    const bounce = beat * 0.013 * s[CH.heel] * still * (1 - out) * k;
+    const bounce = beat * 0.006 * s[CH.heel] * still * (1 - out) * k;
     const stepping = Math.sin(Math.PI * feet[0].u) + Math.sin(Math.PI * feet[1].u);
     const want = this.hipHeight(s) - Math.min(0.2, this.land) * k + bounce + stepping * Math.min(0.03, this.pace * 0.009) * k;
     const hx = s[CH.sway] + shift[0] * out, hz = s[CH.sway + 1] + shift[2] * out;
@@ -788,7 +855,7 @@ export class Athlete {
       low = Math.min(low, p[1] - p[hip + 1] + size.ankle + 0.1 * k + Math.sqrt(long * long - Math.max(0, flat) ** 2));
     }
     if (!(this.hipY > 0)) this.hipY = low;
-    this.hipY += (low - this.hipY) * near(out > 0.02 ? 30 : 20, dt);
+    this.hipY += (low - this.hipY) * near(this.leg ? 8 + 32 * ease(this.legFor / 0.3) : out > 0.02 ? 30 : 20, dt); // real legs that have just come into the picture may be somewhere else
     p[1] = this.hipY + jump;
     this.jump = jump;
     this.spine(s, p, q);
@@ -828,9 +895,8 @@ export class Athlete {
       const lift = Math.max(0, i ? s[CH.kneeL] : s[CH.kneeR]) * k;
       const nx = -Math.sin(f.lyaw), nz = -Math.cos(f.lyaw); // where the toes point
       let pitch = f.pitch, ax = f.lx, ay = size.ankle + f.up, az = f.lz;
-      if (!f.air && f.u >= 1) {
-        const beat = Math.sin(this.now * 11.5 * this.speed + this.seed * 20) * 0.5 + 0.5;
-        pitch = s[CH.heel] * (0.22 + 0.1 * beat) + lift * 4;
+      if (!f.air && f.u >= 1 && !this.leg) { // a real foot brings its own pitch
+        pitch = s[CH.heel] * 0.22 + lift * 4;
         ay += lift;
       }
       // Too far away for the leg: the heel comes up first
@@ -913,7 +979,7 @@ export class Athlete {
     let yaw = 0, pitch = -0.04;
     if (this.looking) {
       this.toLocal(this.target[0], this.target[2]);
-      const dx = spot[0] - p[n], dy = this.target[1] - p[n + 1] - 0.18 * size.s, dz = spot[2] - p[n + 2];
+      const dx = spot[0] - p[n], dy = this.target[1] - p[n + 1] - 0.155 * size.s, dz = spot[2] - p[n + 2];
       yaw = Math.atan2(-dx, -dz);
       if (Math.abs(yaw) > 2.4) yaw = this.headYaw; // right behind: don't whip the head round
       pitch = Math.atan2(dy, hypot(dx, dz));

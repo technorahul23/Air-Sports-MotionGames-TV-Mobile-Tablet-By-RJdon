@@ -1,4 +1,4 @@
-export const VERSION = 'M6.3';
+export const VERSION = 'M7.1';
 
 // Test-only switches. They work on this computer's own address and are ignored on the real site.
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);

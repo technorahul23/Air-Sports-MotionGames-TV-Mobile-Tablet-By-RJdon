@@ -20,7 +20,9 @@ export const TUNING = {
   head: { near: 0.35, above: -0.35, more: 1.7 }, // and a hand that comes down from the face, or from up high
   soft: { speed: 2.8, travel: 0.32, face: 0.45, again: 0.25 }, // a gentle stroke: both hands, after a backlift, not from this near the face, and not up and down all the time
 
+  flat: 0.05,         // torsos the hands go out sideways before a pull, a cut or a sweep
   decide: 135,        // ms after 'start' until the shot is judged
+  quick: 100,         // the same for a camera with 25 pictures a second or more
   cool: [350, 800],   // ms after a shot until the next stroke may begin: when the hands are calm, and at the latest
   back: 1200,         // ms after a shot in which the bat may still come back from the leg side
 
@@ -176,7 +178,14 @@ export class BatDetector {
     if (!p) return;
     this.path = p;
     this.swing = { t, at: this.guess(p, t) };
-    out.push({ kind: 'start', id: ++this.id, at: this.swing.at });
+    out.push({ kind: 'start', id: ++this.id, at: this.swing.at, flat: this.flat(p, t) });
+  }
+
+  // Will the bat come round flat, as in a pull, a cut or a sweep, or straight down? So the batter on screen can begin with the right kind of stroke.
+  // Before a flat one the hands go out from the top of the backlift. Which side the ball will go to can't be seen yet: pulls and cuts begin the same way
+  flat(p, t) {
+    const top = this.recent(p, t, 600).reduce((a, b) => (b.y < a.y ? b : a), p.last), v = this.pace(p, t);
+    return (top.x - p.last.x) * this.leg > TUNING.flat || Math.abs(v.x) > 1.1 * Math.abs(v.y);
   }
 
   // Has a stroke begun on this path? The backlift goes up, so moving up counts only right after coming down.
@@ -235,7 +244,7 @@ export class BatDetector {
   }
 
   judge(t, out) {
-    if (t - this.swing.t + this.gap / 2 < TUNING.decide) return;
+    if (t - this.swing.t + this.gap / 2 < (this.gap < 40 ? TUNING.quick : TUNING.decide)) return;
     out.push({ kind: 'shot', id: this.id, type: 'bat', ...this.read(this.path, this.swing, t) });
     this.swing = null;
     this.lastShot = t;
