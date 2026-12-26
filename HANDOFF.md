@@ -6,7 +6,7 @@ Updated 2026-12-26. Site version M7.1.
 
 The user played M6.3 on the TV on 2026-12-25 (laptop on HDMI, same picture on both screens, and once with a phone as the camera) and gave 10 observations. **M7.1 answers all 10 and is ready for their second test.** Nothing is finished until the user says it passed on their own TV and phone. `UPDATE_PLAN.md` has each observation, its cause, the change and the user's decisions.
 
-The code is in a public GitHub repo, `technorahul23/air-sports-tv` (made public on 2026-12-26 because the user asked). Never commit private details. M7.1 was pushed on 2026-12-26 because the user asked. They will update the program another time. Push only when the user asks. The user puts `site/` on an https address by themselves.
+The code is in a public GitHub repo, `technorahul23/Air-Sports-MotionGames-TV-Mobile-Tablet-By-RJdon` (made public on 2026-12-26 because the user asked). Never commit private details. M7.1 was pushed on 2026-12-26 because the user asked. They will update the program another time. Push only when the user asks. The user puts `site/` on an https address by themselves.
 
 The user's measure of success: no lag, a smooth game, good graphics, on the TV, with a phone, tablet or laptop as the camera.
 
